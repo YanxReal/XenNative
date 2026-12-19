@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@import "./styles/design-tokens.css";
+@import "./styles/tokens.css";
+@import "./styles/x1.css";
+@import "./styles/series-x.css";
+@import "../../../../../controller/mapping-lab.css";
+
+/* ==========================================================================
+   Base — everything else is either a Tailwind utility in the components or a
+   surface class in app/styles/. In the base layer, so any component's own
+   rule (a settings row's focus, say) wins over these defaults; only the
+   overrides below (narrow windows, reduced motion) stay outside the layers,
+   on purpose, to beat everything.
+   ========================================================================== */
+
+@layer base {
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--field);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: clamp(1rem, 0.96rem + 0.2vw, 1.06rem);
+  line-height: 1.6;
+  /* The shell owns the viewport; only the page content scrolls. */
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Selawik and Michroma have no Hangul or Han. Name the Mac's own faces for
+   those languages rather than leave the pick to system-ui: given no hint,
+   WebKit can draw Traditional Chinese text with Simplified glyph shapes.
+   Latin letters and digits in that text stay in Selawik. A language's name
+   in the Dashboard language list carries its own lang, so it gets its face
+   in any dashboard language. */
+:root:lang(ko) {
+  --font-ui: "Selawik", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-badge: "Michroma", "Apple SD Gothic Neo", sans-serif;
+}
+:root:lang(zh-Hant) {
+  --font-ui: "Selawik", "PingFang TC", system-ui, sans-serif;
+  --font-badge: "Michroma", "PingFang TC", sans-serif;
+}
+:root:lang(zh-Hans) {
+  --font-ui: "Selawik", "PingFang SC", system-ui, sans-serif;
+  --font-badge: "Michroma", "PingFang SC", sans-serif;
+}
+:root:lang(ja) {
+  --font-ui: "Selawik", "Hiragino Sans", system-ui, sans-serif;
+  --font-badge: "Michroma", "Hiragino Sans", sans-serif;
+}
+[lang="ko"] {
+  font-family: "Selawik", "Apple SD Gothic Neo", system-ui, sans-serif;
+}
+[lang="zh-Hant"] {
+  font-family: "Selawik", "PingFang TC", system-ui, sans-serif;
+}
+[lang="zh-Hans"] {
+  font-family: "Selawik", "PingFang SC", system-ui, sans-serif;
+}
+[lang="ja"] {
+  font-family: "Selawik", "Hiragino Sans", system-ui, sans-serif;
+}
+/* Korean is spaced into words and breaks between them, as Apple's Korean
+   UI does, rather than inside a word; a word too long for its box still
+   wraps instead of spilling. Chinese and Japanese break between characters
+   (the default), with WebKit keeping closing punctuation and small kana off
+   a line's start. */
+:root:lang(ko) {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+:where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+} /* @layer base */
+
+/* Reduced motion, from the OS or chosen in Preferences: screens switch
+   instantly and the dashboard's motion stops. "Override reduced
+   motion" in Preferences sets data-motion-override and the OS rule steps
+   aside; choosing Reduced in Preferences always applies. */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion-override="on"]) *,
+  :root:not([data-motion-override="on"]) *::before,
+  :root:not([data-motion-override="on"]) *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  transition-delay: 0s !important;
+}

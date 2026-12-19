@@ -1,0 +1,42 @@
+name: Feature request
+description: Suggest a capability or a change in behaviour for XenNative.
+labels: enhancement
+body:
+  - id: problem
+    type: textarea
+    attributes:
+      label: What problem does it solve?
+      description: Describe the game, setup or workflow that is not served today.
+    validations:
+      required: true
+  - id: proposal
+    type: textarea
+    attributes:
+      label: What should XenNative do?
+      description: The behaviour you want, not necessarily the implementation.
+    validations:
+      required: true
+  - id: scope
+    type: dropdown
+    attributes:
+      label: Where does it belong?
+      options:
+        - Dashboard / app
+        - Metal renderer
+        - Emulator core
+        - Controller / input
+        - Packaging / updates
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+  - id: reference
+    type: input
+    attributes:
+      label: Related work
+      description: Link to a commit, issue or similar feature if one exists.
+  - id: extra
+    type: textarea
+    attributes:
+      label: Anything else
+      description: Screenshots, a mock-up, or a note about the games affected.

@@ -1,0 +1,462 @@
+/**
+ ******************************************************************************
+ * Xenia : Xbox 360 Emulator Research Project                                 *
+ ******************************************************************************
+ * Copyright 2013 Ben Vanik. All rights reserved.                             *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#include <algorithm>
+
+#include "xenia/base/logging.h"
+
+#include "xenia/hid/input_system.h"
+#include "xenia/hid/stick_response.h"
+
+#include "xenia/base/profiling.h"
+#include "xenia/hid/hid_flags.h"
+#include "xenia/hid/input_driver.h"
+#include "xenia/kernel/util/input_notification.h"
+
+#ifdef XE_PLATFORM_WIN32
+#include "xenia/hid/portal/hardware_portal.h"
+#endif  // XE_PLATFORM_WIN32
+
+namespace xe {
+namespace hid {
+
+DEFINE_bool(vibration, true, "Toggle controller vibration.", "HID");
+
+// A small default deadzone on macOS suppresses analog-stick drift (common on
+// worn PlayStation pads) that would otherwise register as guest input. Other
+// platforms keep the historical 0.0 default. Overridable by the user anywhere.
+#if XE_PLATFORM_MAC
+#define XE_HID_DEFAULT_STICK_DEADZONE 0.05
+#else
+#define XE_HID_DEFAULT_STICK_DEADZONE 0.0
+#endif  // XE_PLATFORM_MAC
+
+DEFINE_double(left_stick_deadzone_percentage, XE_HID_DEFAULT_STICK_DEADZONE,
+              "Defines deadzone level for left stick. Allowed range [0.0-1.0].",
+              "HID");
+DEFINE_double(
+    right_stick_deadzone_percentage, XE_HID_DEFAULT_STICK_DEADZONE,
+    "Defines deadzone level for right stick. Allowed range [0.0-1.0].", "HID");
+
+DEFINE_double(
+    left_stick_anti_deadzone_percentage, 0.0,
+    "Anti-dead zone for the left stick: the smallest movement of the stick is "
+    "reported to the game as this share of full deflection, so a game's own "
+    "dead zone (about 0.24 for most titles' left stick) is skipped. The "
+    "rest of the stick's travel is squeezed in above it. 0 turns it off. "
+    "Too high and the game sees movement as soon as the stick leaves the "
+    "dead zone set above. Allowed range [0.0-1.0).",
+    "HID");
+DEFINE_double(
+    right_stick_anti_deadzone_percentage, 0.0,
+    "Anti-dead zone for the right stick (about 0.27 skips most titles' own "
+    "dead zone). See left_stick_anti_deadzone_percentage. Allowed range "
+    "[0.0-1.0).",
+    "HID");
+
+namespace {
+
+// A slot owner (the keyboard emulating a player while On) must be consulted
+// before physical controller drivers, otherwise a controller still attached
+// to that slot shadows the keyboard. With four controllers connected this is
+// what lets the keyboard claim a player and leave that controller unassigned.
+void PrioritizeSlotOwner(std::vector<InputDriver*>& drivers,
+                          uint32_t user_index) {
+  auto owner =
+      std::find_if(drivers.begin(), drivers.end(),
+                   [user_index](InputDriver* driver) {
+                     return driver->OwnsControllerSlot(user_index);
+                   });
+  if (owner != drivers.end() && owner != drivers.begin()) {
+    std::rotate(drivers.begin(), owner, owner + 1);
+  }
+}
+
+}  // namespace
+
+InputSystem::InputSystem(xe::ui::Window* window) : window_(window) {
+#ifdef XE_PLATFORM_WIN32
+  portal_ = std::make_unique<HardwarePortal>();
+#endif  // XE_PLATFORM_WIN32
+}
+
+InputSystem::~InputSystem() = default;
+
+X_STATUS InputSystem::Setup() { return X_STATUS_SUCCESS; }
+
+void InputSystem::AddDriver(std::unique_ptr<InputDriver> driver) {
+  drivers_.push_back(std::move(driver));
+}
+
+void InputSystem::UpdateUsedSlot(InputDriver* driver, uint8_t slot,
+                                 bool connected) {
+  if (slot == XUserIndexAny) {
+    XELOGW("{} received requrest for slot any! Unsupported", __func__);
+    return;
+  }
+
+  // Do not report passthrough as a controller.
+  if (driver && driver->GetInputType() == InputType::Keyboard) {
+    return;
+  }
+
+  if (connected_slots.test(slot) == connected) {
+    // No state change, so nothing to do.
+    return;
+  }
+
+  XELOGI(controller_slot_state_change_message[connected].c_str(), slot);
+  connected_slots.flip(slot);
+  kernel::BroadcastInputDevicesChanged();
+
+  if (driver) {
+    X_INPUT_CAPABILITIES capabilities = {};
+    const X_RESULT result = driver->GetCapabilities(slot, 0, &capabilities);
+    if (result != X_STATUS_SUCCESS) {
+      return;
+    }
+
+    controllers_max_joystick_value[slot] = {
+        {capabilities.gamepad.thumb_lx, capabilities.gamepad.thumb_ly},
+        {capabilities.gamepad.thumb_rx, capabilities.gamepad.thumb_ry}};
+  }
+}
+
+std::vector<InputDriver*> InputSystem::FilterDrivers(uint32_t flags) {
+  std::vector<InputDriver*> filtered_drivers;
+  for (auto& driver : drivers_) {
+    if (driver->GetInputType() == InputType::None) {
+      continue;
+    }
+
+    if ((flags & driver->GetInputType()) != 0) {
+      filtered_drivers.push_back(driver.get());
+    }
+  }
+  return filtered_drivers;
+}
+
+ControllerIdentity InputSystem::GetControllerIdentity(uint32_t user_index) {
+  ControllerIdentity identity;
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    if (driver->GetControllerIdentity(user_index, &identity)) {
+      break;
+    }
+  }
+  return identity;
+}
+
+bool InputSystem::ReassignControllerSlot(uint32_t from_slot, uint32_t to_slot) {
+  if (from_slot >= XUserMaxUserCount || to_slot >= XUserMaxUserCount) {
+    return false;
+  }
+  bool moved = false;
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    if (driver->ReassignControllerSlot(from_slot, to_slot)) {
+      moved = true;
+      break;
+    }
+  }
+  if (moved) {
+    // Re-derive occupancy for the two affected slots (a move can empty the
+    // source slot, a swap leaves both occupied).
+    for (uint32_t slot : {from_slot, to_slot}) {
+      connected_slots.set(slot, GetControllerIdentity(slot).present);
+    }
+  }
+  return moved;
+}
+
+bool InputSystem::BeginControllerInputCapture(uint32_t user_index) {
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    if (driver->BeginInputCapture(user_index)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void InputSystem::CancelControllerInputCapture() {
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    driver->CancelInputCapture();
+  }
+}
+
+bool InputSystem::PollControllerInputCapture(std::string* out_binding) {
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    if (driver->PollCapturedInput(out_binding)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string InputSystem::GetControllerOutputBinding(
+    uint32_t user_index, const std::string& sdl_output) {
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    std::string binding = driver->GetOutputBinding(user_index, sdl_output);
+    if (!binding.empty()) {
+      return binding;
+    }
+  }
+  return "";
+}
+
+bool InputSystem::RebindControllerOutput(uint32_t user_index,
+                                         const std::string& sdl_output,
+                                         const std::string& binding) {
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    if (driver->RebindOutput(user_index, sdl_output, binding)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool InputSystem::ResetControllerMapping(uint32_t user_index) {
+  bool any = false;
+  for (auto& driver : FilterDrivers(InputType::Controller)) {
+    any |= driver->ResetMapping(user_index);
+  }
+  return any;
+}
+
+void InputSystem::ReloadKeyboardBindings() {
+  for (auto& driver : drivers_) {
+    driver->ReloadBindings();
+  }
+}
+
+X_RESULT InputSystem::GetCapabilities(uint32_t user_index, uint32_t flags,
+                                      X_INPUT_CAPABILITIES* out_caps) {
+  SCOPE_profile_cpu_f("hid");
+
+  std::vector<InputDriver*> filtered_drivers = FilterDrivers(flags);
+  PrioritizeSlotOwner(filtered_drivers, user_index);
+
+  for (auto& driver : filtered_drivers) {
+    X_RESULT result = driver->GetCapabilities(user_index, flags, out_caps);
+    if (result == X_ERROR_SUCCESS) {
+      return result;
+    }
+  }
+  return X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
+X_RESULT InputSystem::GetState(uint32_t user_index, uint32_t flags,
+                               X_INPUT_STATE* out_state) {
+  return GetStateInternal(user_index, flags, out_state, false);
+}
+
+X_RESULT InputSystem::GetStateSnapshot(uint32_t user_index, uint32_t flags,
+                                       X_INPUT_STATE* out_state) {
+  return GetStateInternal(user_index, flags, out_state, true);
+}
+
+X_RESULT InputSystem::GetStateInternal(uint32_t user_index, uint32_t flags,
+                                       X_INPUT_STATE* out_state,
+                                       bool snapshot_only) {
+  SCOPE_profile_cpu_f("hid");
+
+  std::vector<InputDriver*> filtered_drivers = FilterDrivers(flags);
+  if (filtered_drivers.empty()) {
+    return X_ERROR_DEVICE_NOT_CONNECTED;
+  }
+  PrioritizeSlotOwner(filtered_drivers, user_index);
+
+  for (auto& driver : filtered_drivers) {
+    X_RESULT result = snapshot_only
+                          ? driver->GetStateSnapshot(user_index, out_state)
+                          : driver->GetState(user_index, out_state);
+    if (result == X_ERROR_SUCCESS) {
+      UpdateUsedSlot(driver, user_index, true);
+      if (driver->AppliesInputDeadzone()) {
+        AdjustDeadzoneLevels(user_index, &out_state->gamepad);
+      }
+
+      if (out_state->gamepad.buttons != 0) {
+        last_used_slot = user_index;
+      }
+      return result;
+    }
+  }
+  UpdateUsedSlot(nullptr, user_index, false);
+  return X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
+X_RESULT InputSystem::SetState(uint32_t user_index,
+                               X_INPUT_VIBRATION* vibration) {
+  SCOPE_profile_cpu_f("hid");
+  if (user_index < XUserMaxUserCount) {
+    guest_vibration_[user_index] = *vibration;
+  }
+  if (vibration_suspended_) {
+    // Held silent by the host; the request is kept for ResumeVibration.
+    // Report what the drivers would: success with a controller in the slot.
+    X_INPUT_VIBRATION silent = {};
+    return ApplyVibration(user_index, silent);
+  }
+  return ApplyVibration(user_index, *vibration);
+}
+
+X_RESULT InputSystem::ApplyVibration(uint32_t user_index,
+                                     X_INPUT_VIBRATION vibration) {
+  X_INPUT_VIBRATION modified_vibration = ModifyVibrationLevel(&vibration);
+  std::vector<InputDriver*> ordered_drivers;
+  ordered_drivers.reserve(drivers_.size());
+  for (auto& driver : drivers_) {
+    ordered_drivers.push_back(driver.get());
+  }
+  PrioritizeSlotOwner(ordered_drivers, user_index);
+  for (auto* driver : ordered_drivers) {
+    X_RESULT result = driver->SetState(user_index, &modified_vibration);
+    if (result == X_ERROR_SUCCESS) {
+      return result;
+    }
+  }
+  return X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
+void InputSystem::RefreshVibration() {
+  for (uint32_t user_index = 0; user_index < XUserMaxUserCount; user_index++) {
+    X_INPUT_VIBRATION silent = {};
+    ApplyVibration(user_index,
+                   vibration_suspended_ ? silent : guest_vibration_[user_index]);
+  }
+}
+
+void InputSystem::SuspendVibration() {
+  vibration_suspended_ = true;
+  RefreshVibration();
+}
+
+void InputSystem::ResumeVibration() {
+  vibration_suspended_ = false;
+  RefreshVibration();
+}
+
+void InputSystem::ResetVibration() {
+  guest_vibration_ = {};
+  RefreshVibration();
+}
+
+bool InputSystem::TestVibration(uint32_t user_index, bool on) {
+  if (user_index >= XUserMaxUserCount) {
+    return false;
+  }
+  if (!on) {
+    X_INPUT_VIBRATION silent = {};
+    ApplyVibration(user_index,
+                   vibration_suspended_ ? silent : guest_vibration_[user_index]);
+    return true;
+  }
+  if (!cvars::vibration) {
+    return false;
+  }
+  X_INPUT_VIBRATION full = {};
+  full.left_motor_speed = UINT16_MAX;
+  full.right_motor_speed = UINT16_MAX;
+  return ApplyVibration(user_index, full) == X_ERROR_SUCCESS;
+}
+
+X_RESULT InputSystem::GetKeystroke(uint32_t user_index, uint32_t flags,
+                                   X_INPUT_KEYSTROKE* out_keystroke) {
+  SCOPE_profile_cpu_f("hid");
+
+  std::vector<InputDriver*> filtered_drivers = FilterDrivers(flags);
+  PrioritizeSlotOwner(filtered_drivers, user_index);
+  const bool slot_owned =
+      !filtered_drivers.empty() &&
+      filtered_drivers.front()->OwnsControllerSlot(user_index);
+
+  bool any_connected = false;
+  for (size_t i = 0; i < filtered_drivers.size(); ++i) {
+    InputDriver* driver = filtered_drivers[i];
+    // Other controller drivers must not leak events from a controller sitting
+    // in a slot owned by the keyboard.
+    if (slot_owned && i > 0 &&
+        driver->GetInputType() == InputType::Controller) {
+      continue;
+    }
+    // connected_slots
+    X_RESULT result = driver->GetKeystroke(user_index, flags, out_keystroke);
+    if (result == X_ERROR_INVALID_PARAMETER ||
+        result == X_ERROR_DEVICE_NOT_CONNECTED) {
+      continue;
+    }
+
+    any_connected = true;
+
+    if (result == X_ERROR_SUCCESS) {
+      last_used_slot = user_index;
+      return result;
+    }
+
+    if (result == X_ERROR_EMPTY) {
+      continue;
+    }
+  }
+  return any_connected ? X_ERROR_EMPTY : X_ERROR_DEVICE_NOT_CONNECTED;
+}
+
+bool InputSystem::GetVibrationCvar() { return cvars::vibration; }
+
+void InputSystem::ToggleVibration() {
+  OVERRIDE_bool(vibration, !cvars::vibration);
+  // Apply it now rather than at the guest's next request: off stops the
+  // motors, on restores a rumble the guest still wants. (This used to send
+  // zeros through SetState, which also overwrote what the guest had asked
+  // for.)
+  RefreshVibration();
+}
+
+void InputSystem::AdjustDeadzoneLevels(const uint8_t slot,
+                                       X_INPUT_GAMEPAD* gamepad) {
+  if (slot > XUserMaxUserCount) {
+    return;
+  }
+
+  // The dead zone, then the anti-dead zone, round each stick's centre
+  // (stick_response.h). The dead zone used to be worked out per axis with
+  // signed limits, which only ever cut a stick pushed up or to the right.
+  const auto& range = controllers_max_joystick_value[slot];
+  int16_t x = gamepad->thumb_lx;
+  int16_t y = gamepad->thumb_ly;
+  ApplyStickResponse(&x, &y, cvars::left_stick_deadzone_percentage,
+                     cvars::left_stick_anti_deadzone_percentage,
+                     range.first.first, range.first.second);
+  gamepad->thumb_lx = x;
+  gamepad->thumb_ly = y;
+
+  x = gamepad->thumb_rx;
+  y = gamepad->thumb_ry;
+  ApplyStickResponse(&x, &y, cvars::right_stick_deadzone_percentage,
+                     cvars::right_stick_anti_deadzone_percentage,
+                     range.second.first, range.second.second);
+  gamepad->thumb_rx = x;
+  gamepad->thumb_ry = y;
+}
+
+X_INPUT_VIBRATION InputSystem::ModifyVibrationLevel(
+    X_INPUT_VIBRATION* vibration) {
+  X_INPUT_VIBRATION modified_vibration = *vibration;
+  if (cvars::vibration) {
+    return modified_vibration;
+  }
+
+  // TODO(Gliniak): Use modifier instead of boolean value.
+  modified_vibration.left_motor_speed = 0;
+  modified_vibration.right_motor_speed = 0;
+  return modified_vibration;
+}
+std::unique_lock<xe_unlikely_mutex> InputSystem::lock() {
+  return std::unique_lock<xe_unlikely_mutex>{lock_};
+}
+}  // namespace hid
+}  // namespace xe

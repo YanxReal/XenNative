@@ -1,0 +1,7 @@
+# XenNative built-in per-title config: Dead Block (58410B48).
+# The title exports memory from rasterizing vertex shaders; with the Metal
+# rasterizing-export path disabled, intro and menu textures show flat cyan or
+# noise corruption and button prompts go missing. Routing those exports fixes
+# the rendering.
+[GPU]
+metal_memexport_raster = true

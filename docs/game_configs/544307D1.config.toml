@@ -1,0 +1,12 @@
+# XenNative built-in per-title config: Dead or Alive 4 (544307D1).
+# Team Ninja titles read pages that the GPU wrote through the CPU; Canary's
+# clear_memory_page_state setting fixes missing character models and stale
+# frame contents for this family (xenia-canary game-compatibility issue 207).
+# The Metal backend refreshes the system page state when closing a frame, so
+# the CPU sees the frame's completed GPU writes. Reported in GitHub issue 11 as
+# a random frame from several seconds ago.
+# A/B with the setting off if a stale frame remains; the other suspects are
+# the present command buffer's fault handling and frontbuffer snapshot
+# generation.
+[GPU]
+clear_memory_page_state = true

@@ -1,0 +1,982 @@
+/* ==========================================================================
+   Controller Lab.
+
+   The Controller and input screen: a realistic pad on one side and the
+   complete list of bindings on the other, with Device, Player and Keyboard
+   selectors, the keyboard map and the Advanced input settings. It uses the
+   same X1 surfaces, type and focus rules as the rest of the dashboard.
+   ========================================================================== */
+
+.x1-lab {
+  margin-top: 20px;
+}
+
+.x1-lab-selectors {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 5px;
+  border: 1px solid var(--x1-border);
+  border-radius: 10px;
+  background: var(--x1-surface-glass);
+  backdrop-filter: blur(10px);
+}
+
+.x1-lab-selector {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.x1-lab-selector + .x1-lab-selector {
+  border-left: 1px solid var(--x1-border);
+}
+
+.x1-lab-selector:first-child {
+  flex: 1 1 0;
+}
+
+.x1-lab-selector--player {
+  flex: 0 0 190px;
+}
+
+.x1-lab-selector--keyboard {
+  flex: 0 0 230px;
+}
+
+.x1-lab-selector-label {
+  flex: none;
+  color: var(--x1-text-2);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.x1-lab-selector .x1-select {
+  width: 100%;
+  margin-top: 0;
+}
+
+.x1-lab-selector .x1-select select {
+  min-height: 32px;
+  padding: 0 30px 0 10px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+
+.x1-lab-selector .x1-select select:hover {
+  border-color: var(--x1-border-strong);
+  background: var(--x1-selection);
+}
+
+.x1-lab-selector .x1-select-chev {
+  right: 10px;
+}
+
+/* --- Tabs and players ---------------------------------------------------- */
+
+.x1-lab-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--x1-border);
+  border-radius: 10px;
+  background: var(--x1-surface-glass);
+}
+
+.x1-lab-tab {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--x1-text-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background 140ms var(--x1-ease),
+    border-color 140ms var(--x1-ease),
+    color 140ms var(--x1-ease);
+}
+
+.x1-lab-tab:hover {
+  color: var(--x1-text);
+  background: var(--x1-selection);
+}
+
+.x1-lab-tab[data-active="true"] {
+  border-color: var(--x1-focus);
+  background: var(--x1-selection);
+  color: var(--x1-text);
+}
+
+.x1-lab-tab.x1-focusable:focus,
+.x1-lab-tab.x1-focusable:focus-visible {
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus-glow);
+  outline: none;
+}
+
+.x1-lab-players {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.x1-lab-player {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 9px;
+  align-items: center;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid var(--x1-border);
+  border-radius: 9px;
+  background: var(--x1-surface);
+  color: var(--x1-text-2);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 140ms var(--x1-ease),
+    background 140ms var(--x1-ease);
+}
+
+.x1-lab-player:hover {
+  border-color: var(--x1-border-strong);
+  background: var(--x1-surface-raised);
+}
+
+.x1-lab-player[data-active="true"] {
+  border-color: var(--x1-focus);
+  background: var(--x1-selection);
+}
+
+.x1-lab-player.x1-focusable:focus,
+.x1-lab-player.x1-focusable:focus-visible {
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus-glow);
+  outline: none;
+}
+
+.x1-lab-player-dot {
+  grid-row: 1 / span 2;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--x1-text-3);
+}
+
+.x1-lab-player[data-present="true"] .x1-lab-player-dot {
+  background: var(--x1-focus);
+  box-shadow: 0 0 8px var(--x1-focus-glow);
+}
+
+.x1-lab-player-name {
+  color: var(--x1-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.x1-lab-player small {
+  overflow: hidden;
+  color: var(--x1-text-2);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Pad + mapping ------------------------------------------------------- */
+
+.x1-lab-pad-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.1fr);
+  gap: 14px;
+  margin-top: 14px;
+  align-items: stretch;
+}
+
+.x1-lab-pad-panel,
+.x1-lab-map-panel,
+.x1-lab-keyboard,
+.x1-lab-section {
+  border: 1px solid var(--x1-border);
+  border-radius: 14px;
+  background: var(--x1-surface);
+  color: var(--x1-text);
+}
+
+.x1-lab-pad-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 14px;
+  overflow: hidden;
+  background:
+    radial-gradient(70% 70% at 50% 42%, var(--x1-selection), transparent 70%),
+    var(--x1-surface);
+}
+
+.x1-lab-pad-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(var(--x1-border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--x1-border) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(70% 70% at 50% 50%, black 10%, transparent 82%);
+  opacity: 0.35;
+}
+
+.x1-lab-pad-head {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--x1-text);
+  font-size: 11px;
+}
+
+.x1-lab-pad-head span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-lab-pad-head small {
+  flex: none;
+  color: var(--x1-text-2);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.x1-lab-pad {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 260px;
+  margin: 4px 0 0;
+  color: var(--x1-text-2);
+}
+
+.x1-lab-pad-key {
+  cursor: pointer;
+  outline: none;
+}
+
+.x1-lab-pad-key:hover,
+.x1-lab-pad-key.is-active {
+  color: var(--x1-focus);
+  filter: drop-shadow(0 0 6px var(--x1-focus-glow));
+}
+
+/* The real HD pad. The canvas is the model; the hotspots are projected over
+   it each frame, so they stay on the buttons while the pad is orbited. */
+.x1-lab-pad3d {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  min-height: 300px;
+  aspect-ratio: 4 / 3;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.x1-lab-pad3d canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.x1-lab-pad3d canvas:active {
+  cursor: grabbing;
+}
+
+/* Invisible hit targets. The visible feedback is the green 3D ring drawn on
+   the real button in controller-3d.tsx; nothing white sits over the pad. */
+.x1-lab-pad3d-hotspot {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transform: translate(-50%, -50%);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.x1-lab-pad3d-hotspot:focus {
+  outline: none;
+}
+
+.x1-lab-pad3d-tag {
+  position: absolute;
+  left: calc(100% + 3px);
+  top: 50%;
+  color: var(--xn-color-focus);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  opacity: 0;
+  pointer-events: none;
+  text-shadow: 0 0 8px var(--xn-color-focus-glow);
+  transform: translateY(-50%);
+  transition: opacity 120ms var(--xn-motion-ease);
+}
+
+.x1-lab-pad3d-hotspot[data-active="true"] .x1-lab-pad3d-tag {
+  opacity: 1;
+}
+
+.x1-lab-pad3d-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(
+    70% 70% at 50% 45%,
+    color-mix(in srgb, var(--xn-color-focus) 10%, transparent),
+    transparent 70%
+  );
+}
+
+.x1-lab-pad3d-loading::after {
+  content: "";
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--xn-color-border-strong);
+  border-top-color: var(--xn-color-focus);
+  border-radius: 50%;
+  animation: x1-lab-spin 900ms linear infinite;
+}
+
+@keyframes x1-lab-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .x1-lab-pad3d-loading::after {
+    animation-duration: 2400ms;
+  }
+}
+
+.x1-lab-pad-foot {
+  position: relative;
+  z-index: 1;
+  min-height: 32px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--x1-border);
+  color: var(--x1-text-2);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.x1-lab-pad-foot[data-capturing="true"] {
+  color: var(--x1-text);
+}
+
+.x1-lab-map-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 14px;
+}
+
+.x1-lab-keyboard-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.x1-lab-keyboard-panel .x1-lab-key-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.x1-lab-panel-head,
+.x1-lab-keyboard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.x1-lab-panel-head b,
+.x1-lab-keyboard-head b {
+  color: var(--x1-text);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.x1-lab-panel-head span {
+  color: var(--x1-text-2);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 10px;
+}
+
+.x1-lab-map-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+
+.x1-lab-row,
+.x1-lab-key-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--x1-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    border-color 130ms var(--x1-ease),
+    background 130ms var(--x1-ease),
+    box-shadow 130ms var(--x1-ease);
+}
+
+.x1-lab-row:hover,
+.x1-lab-row[data-active="true"],
+.x1-lab-key-row:hover,
+.x1-lab-key-row[data-active="true"] {
+  border-color: var(--x1-border-strong);
+  background: var(--x1-selection);
+}
+
+.x1-lab-row.x1-focusable:focus,
+.x1-lab-row.x1-focusable:focus-visible,
+.x1-lab-key-row.x1-focusable:focus,
+.x1-lab-key-row.x1-focusable:focus-visible {
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus-glow);
+  outline: none;
+}
+
+.x1-lab-row[data-capturing="true"],
+.x1-lab-key-row[data-capturing="true"] {
+  border-color: var(--x1-text);
+  background: var(--x1-selection);
+}
+
+.x1-lab-key-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.x1-lab-key-row:disabled:hover {
+  border-color: transparent;
+  background: transparent;
+}
+
+.x1-lab-hint[data-disabled="true"] {
+  order: -1;
+  margin: 0;
+  color: var(--x1-text);
+}
+
+.x1-lab-badge {
+  display: grid;
+  width: 26px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid var(--x1-border-strong);
+  border-radius: 6px;
+  color: var(--x1-text);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.x1-lab-row[data-output="a"] .x1-lab-badge {
+  border-color: var(--xn-color-controller-a);
+}
+
+.x1-lab-row[data-output="b"] .x1-lab-badge {
+  border-color: var(--xn-color-controller-b);
+}
+
+.x1-lab-row[data-output="x"] .x1-lab-badge {
+  border-color: var(--xn-color-controller-x);
+}
+
+.x1-lab-row[data-output="y"] .x1-lab-badge {
+  border-color: var(--xn-color-controller-y);
+}
+
+.x1-lab-row[data-active="true"] .x1-lab-badge,
+.x1-lab-row[data-capturing="true"] .x1-lab-badge,
+.x1-lab-key-row[data-capturing="true"] .x1-lab-badge {
+  border-color: var(--x1-focus);
+}
+
+.x1-lab-row-label,
+.x1-lab-key-label {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-lab-row-binding,
+.x1-lab-key-value {
+  color: var(--x1-text-2);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.x1-lab-row[data-capturing="true"] .x1-lab-row-binding,
+.x1-lab-key-row[data-capturing="true"] .x1-lab-key-value {
+  color: var(--x1-text);
+}
+
+.x1-lab-empty {
+  margin: 0;
+  padding: 20px 4px;
+  color: var(--x1-text-2);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.x1-lab-map-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
+.x1-lab-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+}
+
+.x1-lab-action {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--x1-border-strong);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--x1-text);
+  font-family: var(--font-data, ui-monospace, monospace);
+  font-size: 8px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.x1-lab-action:hover {
+  border-color: var(--x1-focus);
+  background: var(--x1-selection);
+}
+
+.x1-lab-action.x1-focusable:focus,
+.x1-lab-action.x1-focusable:focus-visible {
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus-glow);
+  outline: none;
+}
+
+.x1-lab-action:disabled {
+  cursor: not-allowed;
+  border-color: var(--x1-border);
+  color: var(--x1-text-2);
+}
+
+/* --- Keyboard ------------------------------------------------------------ */
+
+.x1-lab-keyboard {
+  margin-top: 14px;
+  padding: 14px;
+}
+
+.x1-lab-keyboard-config {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.x1-lab-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--x1-border);
+  border-radius: 9px;
+  background: var(--x1-surface-raised);
+}
+
+.x1-lab-field-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.x1-lab-field-text b {
+  display: block;
+  color: var(--x1-text);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+.x1-lab-field-text p {
+  margin: 3px 0 0;
+  color: var(--x1-text-2);
+  font-size: 9.5px;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+.x1-lab-field-control {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.x1-lab-field-control > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.x1-lab-field-control .x1-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow-x: visible;
+  margin-top: 0;
+  padding: 3px;
+  gap: 4px;
+  border-radius: 14px;
+  justify-content: flex-end;
+}
+
+.x1-lab-key-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+
+.x1-lab-key-row {
+  min-height: 36px;
+}
+
+.x1-lab-key-label {
+  font-size: 10.5px;
+}
+
+.x1-lab-key-value {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.x1-lab-hint {
+  margin: 12px 0 0;
+  color: var(--x1-text-2);
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+/* --- Input settings ------------------------------------------------------ */
+
+.x1-lab-input {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.x1-lab-column {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.x1-lab-section {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 14px;
+}
+
+.x1-lab-section h2 {
+  margin: 0 0 10px;
+  color: var(--x1-text);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.x1-lab-section > .x1-btn {
+  margin-top: 8px;
+}
+
+.x1-lab-tilt-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.x1-lab-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--x1-border);
+}
+
+.x1-lab-device:first-of-type {
+  padding-top: 0;
+}
+
+.x1-lab-device-text {
+  min-width: 0;
+}
+
+.x1-lab-device-text b {
+  display: block;
+  overflow: hidden;
+  color: var(--x1-text);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-lab-device-text small {
+  color: var(--x1-text-2);
+  font-size: 9.5px;
+}
+
+.x1-lab-assign {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.x1-lab-assign-button {
+  min-height: 27px;
+  padding: 0 7px;
+  border: 1px solid var(--x1-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--x1-text-2);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.x1-lab-assign-button[data-selected="true"] {
+  border-color: var(--x1-focus);
+  background: var(--x1-selection);
+  color: var(--x1-text);
+}
+
+.x1-lab-assign-button.x1-focusable:focus,
+.x1-lab-assign-button.x1-focusable:focus-visible {
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus-glow);
+  outline: none;
+}
+
+.x1-lab-field + .x1-lab-field,
+.x1-lab-device + .x1-lab-field {
+  margin-top: 8px;
+}
+
+.x1-lab-section .x1-lab-field {
+  margin-top: 8px;
+}
+
+.x1-lab-section .x1-lab-field:first-of-type {
+  margin-top: 0;
+}
+
+.x1-lab-hotkeys {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+
+.x1-lab-hotkey {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--x1-border);
+  border-radius: 7px;
+  color: var(--x1-text-2);
+  font-size: 9.5px;
+  line-height: 1.3;
+}
+
+.x1-lab-hotkey-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.x1-lab-hotkey-text small {
+  color: var(--x1-text-2);
+  font-size: 8.5px;
+}
+
+.x1-lab-hotkey .x1-segmented {
+  flex: none;
+}
+
+/* --- Narrow windows ------------------------------------------------------ */
+
+/* The Advanced cards need comfortable half-width columns for their segmented
+   controls and descriptions; below this there is not enough room for two. */
+@media (max-width: 1200px) {
+  .x1-lab-input {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 980px) {
+  .x1-lab-pad-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .x1-lab-pad {
+    min-height: 220px;
+  }
+
+  .x1-lab-pad3d {
+    min-height: 260px;
+    aspect-ratio: 16 / 10;
+  }
+
+  .x1-lab-keyboard-config {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .x1-lab-selectors {
+    flex-wrap: wrap;
+  }
+
+  .x1-lab-selector:first-child {
+    flex: 1 1 100%;
+  }
+
+  .x1-lab-selector--player,
+  .x1-lab-selector--keyboard {
+    flex: 1 1 0;
+    border-top: 1px solid var(--x1-border);
+    border-left: 0;
+  }
+
+  .x1-lab-selector--keyboard {
+    border-left: 1px solid var(--x1-border);
+  }
+
+  .x1-lab-players {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .x1-lab-map-grid,
+  .x1-lab-key-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .x1-lab-field {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .x1-lab-field-text {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .x1-lab-field-control {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .x1-lab-field-control .x1-segmented {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 520px) {
+  .x1-lab-map-grid,
+  .x1-lab-key-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .x1-lab-tabs {
+    display: flex;
+    width: 100%;
+  }
+
+  .x1-lab-tab {
+    flex: 1;
+    padding: 0 8px;
+    font-size: 11px;
+  }
+}

@@ -1,0 +1,5 @@
+# XenNative built-in per-title config: Kinect Adventures! (4D5308ED).
+# River Rush uses avatar initialization to steer the raft. Without it the raft
+# can jump but keeps following the same route when asked to switch sides.
+[Kernel]
+allow_avatar_initialization = true

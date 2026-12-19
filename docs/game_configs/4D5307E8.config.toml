@@ -1,0 +1,21 @@
+# XenNative built-in per-title config: Mass Effect (4D5307E8).
+# Unreal Engine 3 culls an object for a frame when its occlusion query reads
+# zero samples. In fast mode the query result is a guess that is corrected
+# frames later, and with Metal's submission depth the guest has often read or
+# reissued the record by then, so a BEGIN/END pair can come from two different
+# guesses: Shepard, Joker and Earth vanish for single frames. Strict waits for
+# the real count and still holds the 30 fps cap. Opening Earth shot on the M1
+# Max: fast dropped Earth for single frames twice, strict none,
+# both 29-30 fps. (Canary's running-counter ZPD rewrite, 3d233a5b2, is not a
+# substitute here yet: its fast mode flickers more on Metal and the port
+# stops Rage at the pod wake-up.)
+[GPU]
+occlusion_query = "strict"
+# The Earth shot also wrapped its colours into contour bands for single
+# frames: the guest reads resolve output as soon as the GPU signals
+# completion, and the command processor had only submitted that work, then
+# encoded more resolves to the same pages. Waiting for the GPU at each
+# completion signal stops it (10-14 frames per run -> 0, still 30 fps), but
+# the wait costs most other titles a third of their frame rate, so only Mass
+# Effect turns it on.
+metal_completion_wait_title = true

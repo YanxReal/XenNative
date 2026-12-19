@@ -1,0 +1,168 @@
+name: Dev pre-release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    name: Build and publish dev pre-release
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Reject commits already tagged for release
+        run: |
+          set -euo pipefail
+          if git tag --points-at HEAD --list 'xennative-*' | grep -q .; then
+            echo "::error::main HEAD already has a xennative-* release tag; run Release macOS app or push a newer commit before publishing a dev pre-release."
+            exit 1
+          fi
+
+      - name: Fetch Discord Social SDK
+        env:
+          DISCORD_SDK_REPO: ${{ secrets.DISCORD_SDK_REPO }}
+          DISCORD_SDK_DEPLOY_KEY: ${{ secrets.DISCORD_SDK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$DISCORD_SDK_REPO" || { echo "::error::Missing DISCORD_SDK_REPO secret"; exit 1; }
+          test -n "$DISCORD_SDK_DEPLOY_KEY" || { echo "::error::Missing DISCORD_SDK_DEPLOY_KEY secret"; exit 1; }
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/discord-sdk-key"
+          printf '%s\n' "$DISCORD_SDK_DEPLOY_KEY" > "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          SDK_REPO_DIR="$RUNNER_TEMP/discord-sdk-repo"
+          rm -rf "$SDK_REPO_DIR"
+          GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --depth 1 --branch main "$DISCORD_SDK_REPO" "$SDK_REPO_DIR"
+          rm -rf third_party/discord_social_sdk
+          mkdir -p third_party/discord_social_sdk
+          unzip -q "$SDK_REPO_DIR/sdk/discord_social_sdk_macos.zip" -d third_party/discord_social_sdk
+          test -f third_party/discord_social_sdk/include/discordpp.h
+          test -f third_party/discord_social_sdk/lib/release/libdiscord_partner_sdk.dylib
+          echo "Discord Social SDK $(cat third_party/discord_social_sdk/VERSION)"
+
+      - name: Install build dependencies
+        run: brew install cmake ninja python
+
+      - name: Configure and generate version
+        run: |
+          cmake --preset default
+          python3 tools/build/generate_version_header.py \
+            --source-root . --output build/version.h
+
+      - name: Build app
+        run: cmake --build build --config Release --target xenia-app -j "$(sysctl -n hw.ncpu)"
+
+      - name: Package development build
+        run: |
+          set -euo pipefail
+          tools/build/package_mac.sh \
+            --config Release --adhoc --channel development
+
+      - name: Verify bundle and resolve metadata
+        id: build
+        run: |
+          set -euo pipefail
+          APP="build/dist/XenNative.app"
+          VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")"
+          test "$(lipo -archs "$APP/Contents/MacOS/XenNative")" = "arm64"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :XNBuildChannel' "$APP/Contents/Info.plist")" = "development"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "https://github.com/YanxReal/XenNative/releases/download/dev-channel/appcast.xml"
+          test -f "$APP/Contents/Frameworks/libdiscord_partner_sdk.dylib"
+          test -d "$APP/Contents/Frameworks/Sparkle.framework"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "tag=dev-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare assets, notes and signed appcast
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.build.outputs.version }}"
+          TAG="${{ steps.build.outputs.tag }}"
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          mkdir -p "$RELEASE_DIR"
+          cp build/dist/XenNative.dmg "$RELEASE_DIR/XenNative-${VERSION}.dmg"
+          (
+            cd "$RELEASE_DIR"
+            shasum -a 256 "XenNative-${VERSION}.dmg" > "XenNative-${VERSION}.dmg.sha256"
+          )
+          python3 tools/build/release_notes.py \
+            --sponsors sponsors.md --dev --branch main \
+            --out "$RELEASE_DIR/XenNative-${VERSION}.md"
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/sparkle-ed-key"
+          printf '%s' "${SPARKLE_ED_KEY}" > "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          SPARKLE_ED_KEY_FILE="$KEY_FILE" \
+            tools/build/sparkle_appcast.sh "$RELEASE_DIR" \
+              "https://github.com/YanxReal/XenNative/releases/download/${TAG}/"
+          rm -f "$KEY_FILE"
+          trap - EXIT
+          ls -lh "$RELEASE_DIR"
+
+      - name: Publish pre-release and update dev feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.build.outputs.tag }}"
+          VERSION="${{ steps.build.outputs.version }}"
+          TARGET="${{ steps.build.outputs.commit }}"
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          NOTES="$RELEASE_DIR/XenNative-${VERSION}.md"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" \
+              --title "XenNative ${VERSION} (dev)" \
+              --notes-file "$NOTES" --prerelease --latest=false
+          else
+            gh release create "$TAG" \
+              --title "XenNative ${VERSION} (dev)" \
+              --notes-file "$NOTES" --prerelease --latest=false \
+              --target "$TARGET"
+          fi
+          gh release upload "$TAG" \
+            "$RELEASE_DIR/XenNative-${VERSION}.dmg" \
+            "$RELEASE_DIR/XenNative-${VERSION}.dmg.sha256" \
+            --clobber
+          FEED_NOTES="$RUNNER_TEMP/dev-channel-notes.md"
+          cat > "$FEED_NOTES" <<'EOF'
+          Rolling signed Sparkle appcast for XenNative development builds.
+
+          The appcast points at the latest verified `dev-*` pre-release. It is
+          not a download page: install the corresponding dev pre-release DMG.
+          EOF
+          if gh release view dev-channel >/dev/null 2>&1; then
+            gh release edit dev-channel \
+              --title "XenNative development update feed" \
+              --notes-file "$FEED_NOTES" --prerelease --latest=false
+          else
+            gh release create dev-channel \
+              --title "XenNative development update feed" \
+              --notes-file "$FEED_NOTES" --prerelease --latest=false \
+              --target "$TARGET"
+          fi
+          gh release upload dev-channel "$RELEASE_DIR/appcast.xml" --clobber
+          gh release view "$TAG" \
+            --json url,isDraft,isPrerelease,assets \
+            --jq '{url, isDraft, isPrerelease, assets: [.assets[].name]}'

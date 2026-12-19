@@ -1,0 +1,17 @@
+*           text=auto whitespace=blank-at-eol,tab-in-indent,trailing-space,tabwidth=2
+
+*.sh        text eol=lf
+
+src/**/shaders/bytecode/** linguist-generated=true
+src/**/testing/** linguist-detectable=false
+
+# Apple property lists use tabs for XML indentation on purpose.
+*.plist    text eol=lf -whitespace
+*.plist.in text eol=lf -whitespace
+
+# Screenshots and documentation images are binary.
+*.webp binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.icns binary

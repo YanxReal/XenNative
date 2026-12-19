@@ -1,0 +1,672 @@
+/**
+ ******************************************************************************
+ * Xenia : Xbox 360 Emulator Research Project                                 *
+ ******************************************************************************
+ * Copyright 2020 Ben Vanik. All rights reserved.                             *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#include "xenia/kernel/util/object_table.h"
+
+#include <unordered_set>
+
+#include "xenia/base/byte_stream.h"
+#include "xenia/base/cvar.h"
+#include "xenia/base/logging.h"
+#include "xenia/cpu/thread_state.h"
+#include "xenia/kernel/xobject.h"
+#include "xenia/kernel/xthread.h"
+
+// The console resolves a handle only when its high byte names the table
+// (0xF8 for a title's handles) and its index is allocated; anything else is
+// STATUS_INVALID_HANDLE (MvC2's loader waited on C0000008, an NTSTATUS stored
+// as a handle). The old lookup masked the high bits off, so a garbage value
+// whose low bits matched a live handle resolved to that object.
+DEFINE_bool(strict_handle_lookup, true,
+            "Resolve a handle only when it is exactly the value the kernel "
+            "handed out (as the console does); a garbage value whose low bits "
+            "match a live handle is an invalid handle. false = the old "
+            "lookup, which masked the high bits off.",
+            "Kernel");
+
+namespace xe {
+namespace kernel {
+namespace util {
+
+ObjectTable::ObjectTable() {}
+
+ObjectTable::~ObjectTable() { Reset(); }
+
+void ObjectTable::Reset() {
+  auto global_lock = global_critical_region_.Acquire();
+
+  // Release all objects, clearing their handles first so destructors
+  // don't assert on non-empty handles_.
+  for (uint32_t n = 0; n < table_capacity_; n++) {
+    ObjectTableEntry& entry = table_[n];
+    if (entry.object) {
+      entry.object->handles().clear();
+      entry.handle_ref_count = 0;
+      entry.object->Release();
+    }
+  }
+  for (uint32_t n = 0; n < host_table_capacity_; n++) {
+    ObjectTableEntry& entry = host_table_[n];
+    if (entry.object) {
+      entry.object->handles().clear();
+      entry.handle_ref_count = 0;
+      entry.object->Release();
+    }
+  }
+
+  table_capacity_ = 0;
+  host_table_capacity_ = 0;
+  last_free_entry_ = 0;
+  last_free_host_entry_ = 0;
+  free(table_);
+  table_ = nullptr;
+  free(host_table_);
+  host_table_ = nullptr;
+}
+
+X_STATUS ObjectTable::FindFreeSlot(uint32_t* out_slot, bool host) {
+  // Find a free slot.
+  uint32_t slot = host ? last_free_host_entry_ : last_free_entry_;
+  uint32_t capacity = host ? host_table_capacity_ : table_capacity_;
+  uint32_t scan_count = 0;
+  while (scan_count < capacity) {
+    ObjectTableEntry& entry = host ? host_table_[slot] : table_[slot];
+    if (!entry.object) {
+      *out_slot = slot;
+      return X_STATUS_SUCCESS;
+    }
+    scan_count++;
+    slot = (slot + 1) % capacity;
+    if (slot == 0 && host) {
+      // Never allow 0 handles.
+      scan_count++;
+      slot++;
+    }
+  }
+
+  // Table out of slots, expand.
+  uint32_t new_table_capacity = std::max(16 * 1024u, capacity * 2);
+  if (!Resize(new_table_capacity, host)) {
+    return X_STATUS_NO_MEMORY;
+  }
+
+  // Never allow 0 handles on host.
+  slot = host ? ++last_free_host_entry_ : last_free_entry_++;
+  *out_slot = slot;
+
+  return X_STATUS_SUCCESS;
+}
+
+bool ObjectTable::Resize(uint32_t new_capacity, bool host) {
+  uint32_t capacity = host ? host_table_capacity_ : table_capacity_;
+  uint32_t new_size = new_capacity * sizeof(ObjectTableEntry);
+  uint32_t old_size = capacity * sizeof(ObjectTableEntry);
+  auto new_table = reinterpret_cast<ObjectTableEntry*>(
+      realloc(host ? host_table_ : table_, new_size));
+  if (!new_table) {
+    return false;
+  }
+
+  // Zero out new entries.
+  if (new_size > old_size) {
+    std::memset(reinterpret_cast<uint8_t*>(new_table) + old_size, 0,
+                new_size - old_size);
+  }
+
+  if (host) {
+    last_free_host_entry_ = capacity;
+    host_table_capacity_ = new_capacity;
+    host_table_ = new_table;
+  } else {
+    last_free_entry_ = capacity;
+    table_capacity_ = new_capacity;
+    table_ = new_table;
+  }
+
+  return true;
+}
+
+X_STATUS ObjectTable::AddHandle(XObject* object, X_HANDLE* out_handle) {
+  X_STATUS result = X_STATUS_SUCCESS;
+
+  uint32_t handle = 0;
+  {
+    auto global_lock = global_critical_region_.Acquire();
+
+    // Find a free slot.
+    uint32_t slot = 0;
+    bool host_object = object->is_host_object();
+    result = FindFreeSlot(&slot, host_object);
+
+    // Stash.
+    if (XSUCCEEDED(result)) {
+      ObjectTableEntry& entry = host_object ? host_table_[slot] : table_[slot];
+      entry.object = object;
+      entry.handle_ref_count = 1;
+      entry.guest_opens = -1;
+      entry.generation = ++next_generation_;
+      handle = slot << 2;
+      if (!host_object) {
+        if (object->type() != XObject::Type::Socket) {
+          handle += XObject::kHandleBase;
+        }
+      } else {
+        handle += XObject::kHandleHostBase;
+      }
+      object->handles().push_back(handle);
+      UpdateNativeCountsInLock(object);
+
+      // Retain so long as the object is in the table.
+      object->Retain();
+
+      XELOGD("Added handle:{:08X} for {}", handle, typeid(*object).name());
+    }
+  }
+
+  if (XSUCCEEDED(result)) {
+    if (out_handle) {
+      *out_handle = handle;
+    }
+  }
+
+  return result;
+}
+
+X_STATUS ObjectTable::DuplicateHandle(X_HANDLE handle, X_HANDLE* out_handle) {
+  auto lock = global_critical_region_.Acquire();
+  auto* entry = LookupTableInLock(handle);
+  if (!entry || !entry->object || entry->guest_opens == 0) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+  // AddHandle may resize the table and invalidate entry.
+  const bool tracked = entry->guest_opens > 0;
+  X_HANDLE duplicate = 0;
+  auto result = AddHandle(entry->object, &duplicate);
+  if (XSUCCEEDED(result)) {
+    if (tracked) {
+      LookupTableInLock(duplicate)->guest_opens = 1;
+    }
+    if (out_handle) {
+      *out_handle = duplicate;
+    }
+  }
+  return result;
+}
+
+// Adapted from Xenia Canary. ObReferenceObjectByHandle and kernel
+// retains keep a slot alive but must not increase the guest's close count.
+X_STATUS ObjectTable::OpenGuestHandle(X_HANDLE handle, XObject* object) {
+  auto lock = global_critical_region_.Acquire();
+  auto* entry = LookupTableInLock(handle);
+  if (!entry || !object || entry->object != object) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+  if (entry->guest_opens < 0) {
+    entry->guest_opens = 0;
+  }
+  ++entry->guest_opens;
+  ++entry->handle_ref_count;
+  UpdateNativeCountsInLock(object);
+  return X_STATUS_SUCCESS;
+}
+
+X_STATUS ObjectTable::CloseHandle(X_HANDLE handle, CloseProcedure close) {
+  // The dispatcher stores canonical handles even when the caller uses a tag.
+  handle = TranslateHandle(handle) & ~3u;
+  object_ref<XObject> object;
+  uint64_t generation;
+  uint32_t count = 0;
+  {
+    auto lock = global_critical_region_.Acquire();
+    auto* entry = LookupTableInLock(handle);
+    if (!entry || !entry->object || entry->guest_opens == 0) {
+      return X_STATUS_INVALID_HANDLE;
+    }
+    if (entry->guest_opens < 0) {
+      return ReleaseHandleInLock(handle);
+    }
+    generation = entry->generation;
+    object = LookupObject<XObject>(handle, true);
+    for (auto other : object->handles()) {
+      auto* slot = LookupTableInLock(other);
+      if (slot && slot->object == object.get() && slot->guest_opens > 0) {
+        count += slot->guest_opens;
+      }
+    }
+    --entry->guest_opens;
+  }
+
+  // The callback receives the count before this close. Guest code may close
+  // another handle, destroy this slot, or reuse it even for the same object.
+  if (close) {
+    close(object.get(), count);
+  }
+  auto lock = global_critical_region_.Acquire();
+  auto* entry = LookupTableInLock(handle);
+  if (entry && entry->object == object.get() &&
+      entry->generation == generation) {
+    return ReleaseHandleInLock(handle);
+  }
+  return X_STATUS_SUCCESS;
+}
+
+X_STATUS ObjectTable::RetainHandle(X_HANDLE handle) {
+  auto global_lock = global_critical_region_.Acquire();
+
+  ObjectTableEntry* entry = LookupTableInLock(handle);
+  if (!entry) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+
+  entry->handle_ref_count++;
+  UpdateNativeCountsInLock(entry->object);
+  return X_STATUS_SUCCESS;
+}
+
+X_STATUS ObjectTable::ReleaseHandle(X_HANDLE handle) {
+  auto global_lock = global_critical_region_.Acquire();
+
+  return ReleaseHandleInLock(handle);
+}
+X_STATUS ObjectTable::ReleaseHandleInLock(X_HANDLE handle) {
+  ObjectTableEntry* entry = LookupTableInLock(handle);
+  if (!entry) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+
+  if (--entry->handle_ref_count == 0) {
+    // No more references. Remove it from the table.
+    return RemoveHandle(handle);
+  }
+  UpdateNativeCountsInLock(entry->object);
+
+  // FIXME: Return a status code telling the caller it wasn't released
+  // (but not a failure code)
+  return X_STATUS_SUCCESS;
+}
+X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
+  X_STATUS result = X_STATUS_SUCCESS;
+
+  handle = TranslateHandle(handle);
+  if (!handle) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+  auto global_lock = global_critical_region_.Acquire();
+
+  ObjectTableEntry* entry = LookupTableInLock(handle);
+  if (!entry) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+
+  if (entry->object) {
+    auto object = entry->object;
+    entry->object = nullptr;
+    assert_zero(entry->handle_ref_count);
+    entry->handle_ref_count = 0;
+
+    // Walk the object's handles and remove this one.
+    auto handle_entry =
+        std::find(object->handles().begin(), object->handles().end(), handle);
+    if (handle_entry != object->handles().end()) {
+      object->handles().erase(handle_entry);
+    }
+    object->OnHandleRemoved(handle);
+    UpdateNativeCountsInLock(object);
+
+    XELOGD("Removed handle:{:08X} for {}", handle, typeid(*object).name());
+
+    // The name moves to another of the object's guest handles and goes with
+    // its last.
+    if (!object->name().empty()) {
+      auto it = name_table_.find(string_key_case(object->name()));
+      if (it != name_table_.end() && it->second == handle) {
+        auto next = std::ranges::find_if(object->handles(), [](X_HANDLE h) {
+          return !XObject::is_handle_host_object(h);
+        });
+        if (next != object->handles().end()) {
+          it->second = *next;
+        } else {
+          name_table_.erase(it);
+        }
+      }
+    }
+    // Release now that the object has been removed from the table.
+    object->Release();
+  }
+
+  return X_STATUS_SUCCESS;
+}
+
+void ObjectTable::UpdateNativeCountsInLock(XObject* object) {
+  int32_t pointer_count = 0;
+  for (X_HANDLE handle : object->handles()) {
+    const ObjectTableEntry* entry = LookupTableInLock(handle);
+    if (entry && entry->object == object) {
+      pointer_count += entry->handle_ref_count;
+    }
+  }
+  object->SetNativeCounts(pointer_count,
+                          static_cast<int32_t>(object->handles().size()));
+}
+
+std::vector<object_ref<XObject>> ObjectTable::GetAllObjects() {
+  auto lock = global_critical_region_.Acquire();
+  std::vector<object_ref<XObject>> results;
+
+  for (uint32_t slot = 0; slot < host_table_capacity_; slot++) {
+    auto& entry = host_table_[slot];
+    if (entry.object && std::find(results.begin(), results.end(),
+                                  entry.object) == results.end()) {
+      entry.object->Retain();
+      results.push_back(object_ref<XObject>(entry.object));
+    }
+  }
+  for (uint32_t slot = 0; slot < table_capacity_; slot++) {
+    auto& entry = table_[slot];
+    if (entry.object && std::find(results.begin(), results.end(),
+                                  entry.object) == results.end()) {
+      entry.object->Retain();
+      results.push_back(object_ref<XObject>(entry.object));
+    }
+  }
+
+  return results;
+}
+
+void ObjectTable::PurgeAllObjects() {
+  auto lock = global_critical_region_.Acquire();
+  for (uint32_t slot = 0; slot < table_capacity_; slot++) {
+    auto& entry = table_[slot];
+    if (entry.object) {
+      entry.handle_ref_count = 0;
+      entry.object->ReleaseHandle();
+
+      entry.object = nullptr;
+    }
+  }
+}
+
+ObjectTable::ObjectTableEntry* ObjectTable::LookupTable(X_HANDLE handle) {
+  auto global_lock = global_critical_region_.Acquire();
+  return LookupTableInLock(handle);
+}
+
+bool ObjectTable::AcceptHandleInLock(X_HANDLE handle, uint32_t slot,
+                                     bool host,
+                                     const ObjectTableEntry& entry) {
+  if (!cvars::strict_handle_lookup) {
+    return true;
+  }
+  if (!entry.object) {
+    // A free slot: invalid either way.
+    return false;
+  }
+  if (IsCanonicalHandle(handle, slot, host, entry.object->type())) {
+    return true;
+  }
+  // The old lookup would have resolved this value to the slot's live object.
+  // Log each distinct value once: these are the places a garbage handle was
+  // hidden.
+  static std::unordered_set<uint32_t> logged;
+  if (logged.size() < 256 && logged.insert(handle).second) {
+    auto* thread_state = cpu::ThreadState::Get();
+    XELOGW(
+        "ObjectTable: invalid handle {:08X} rejected (the old lookup resolved "
+        "it to {:08X}, {}) lr={:08X}",
+        handle, CanonicalHandle(slot, host, entry.object->type()),
+        typeid(*entry.object).name(),
+        thread_state ? uint32_t(thread_state->context()->lr) : 0u);
+  }
+  return false;
+}
+
+ObjectTable::ObjectTableEntry* ObjectTable::LookupTableInLock(X_HANDLE handle) {
+  handle = TranslateHandle(handle);
+  if (!handle) {
+    return nullptr;
+  }
+
+  const bool is_host_object = XObject::is_handle_host_object(handle);
+  uint32_t slot = GetHandleSlot(handle, is_host_object);
+  ObjectTableEntry* entry = nullptr;
+  if (is_host_object) {
+    if (slot < host_table_capacity_) {
+      entry = &host_table_[slot];
+    }
+  } else if (slot < table_capacity_) {
+    entry = &table_[slot];
+  }
+  if (entry && !AcceptHandleInLock(handle, slot, is_host_object, *entry)) {
+    return nullptr;
+  }
+  return entry;
+}
+
+// Generic lookup
+template <>
+object_ref<XObject> ObjectTable::LookupObject<XObject>(X_HANDLE handle,
+                                                       bool already_locked) {
+  auto object = ObjectTable::LookupObject(handle, already_locked);
+  auto result = object_ref<XObject>(reinterpret_cast<XObject*>(object));
+  return result;
+}
+
+XObject* ObjectTable::LookupObject(X_HANDLE handle, bool already_locked) {
+  handle = TranslateHandle(handle);
+  if (!handle) {
+    return nullptr;
+  }
+
+  XObject* object = nullptr;
+  if (!already_locked) {
+    global_critical_region_.mutex().lock();
+  }
+
+  const bool is_host_object = XObject::is_handle_host_object(handle);
+  uint32_t slot = GetHandleSlot(handle, is_host_object);
+
+  // Verify slot.
+  if (is_host_object) {
+    if (slot < host_table_capacity_) {
+      ObjectTableEntry& entry = host_table_[slot];
+      if (entry.object &&
+          AcceptHandleInLock(handle, slot, is_host_object, entry)) {
+        object = entry.object;
+      }
+    }
+  } else if (slot < table_capacity_) {
+    ObjectTableEntry& entry = table_[slot];
+    if (entry.object &&
+        AcceptHandleInLock(handle, slot, is_host_object, entry)) {
+      object = entry.object;
+    }
+  }
+
+  // Retain the object pointer.
+  if (object) {
+    object->Retain();
+  }
+
+  if (!already_locked) {
+    global_critical_region_.mutex().unlock();
+  }
+
+  return object;
+}
+
+void ObjectTable::GetObjectsByType(XObject::Type type,
+                                   std::vector<object_ref<XObject>>* results) {
+  auto global_lock = global_critical_region_.Acquire();
+  for (uint32_t slot = 0; slot < host_table_capacity_; ++slot) {
+    auto& entry = host_table_[slot];
+    if (entry.object) {
+      if (entry.object->type() == type) {
+        entry.object->Retain();
+        results->push_back(object_ref<XObject>(entry.object));
+      }
+    }
+  }
+  for (uint32_t slot = 0; slot < table_capacity_; ++slot) {
+    auto& entry = table_[slot];
+    if (entry.object) {
+      if (entry.object->type() == type) {
+        entry.object->Retain();
+        results->push_back(object_ref<XObject>(entry.object));
+      }
+    }
+  }
+}
+
+X_HANDLE ObjectTable::TranslateHandle(X_HANDLE handle) {
+  // chrispy: reordered these by likelihood, most likely case is that handle is
+  // not a special handle
+  XE_LIKELY_IF(handle < 0xFFFFFFFE) { return handle; }
+  else if (handle == 0xFFFFFFFF) {
+    return 0;
+  }
+  else {
+    return XThread::GetCurrentThreadHandle();
+  }
+}
+
+X_STATUS ObjectTable::AddNameMapping(const std::string_view name,
+                                     X_HANDLE handle) {
+  auto global_lock = global_critical_region_.Acquire();
+  if (name_table_.count(string_key_case(name))) {
+    return X_STATUS_OBJECT_NAME_COLLISION;
+  }
+  name_table_.insert({string_key_case::create(name), handle});
+  return X_STATUS_SUCCESS;
+}
+
+void ObjectTable::RemoveNameMapping(const std::string_view name) {
+  // Names are case-insensitive.
+  auto global_lock = global_critical_region_.Acquire();
+  auto it = name_table_.find(string_key_case(name));
+  if (it != name_table_.end()) {
+    name_table_.erase(it);
+  }
+}
+
+X_STATUS ObjectTable::GetObjectByName(const std::string_view name,
+                                      X_HANDLE* out_handle) {
+  // Names are case-insensitive.
+  auto global_lock = global_critical_region_.Acquire();
+  auto it = name_table_.find(string_key_case(name));
+  if (it == name_table_.end()) {
+    *out_handle = X_INVALID_HANDLE_VALUE;
+    return X_STATUS_OBJECT_NAME_NOT_FOUND;
+  }
+  *out_handle = it->second;
+
+  // We need to ref the handle. I think.
+  auto obj = LookupObject(it->second, true);
+  if (obj) {
+    auto* entry = LookupTableInLock(it->second);
+    if (entry && entry->guest_opens >= 0) {
+      OpenGuestHandle(it->second, obj);
+    } else {
+      obj->RetainHandle();
+    }
+    obj->Release();
+  }
+
+  return X_STATUS_SUCCESS;
+}
+
+bool ObjectTable::Save(ByteStream* stream) {
+  auto lock = global_critical_region_.Acquire();
+  // Canary v2 object tables include guest opens. Keep the legacy encoding
+  // when the title has no tracked handles.
+  auto tracked = [](ObjectTableEntry* entries, uint32_t size) {
+    for (uint32_t i = 0; i < size; ++i) {
+      if (entries[i].object && entries[i].guest_opens >= 0) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const bool extended = tracked(table_, table_capacity_) ||
+                        tracked(host_table_, host_table_capacity_);
+  if (extended) {
+    stream->Write<uint32_t>(UINT32_MAX);
+    stream->Write<uint32_t>(2);
+  }
+  stream->Write<uint32_t>(host_table_capacity_);
+  for (uint32_t i = 0; i < host_table_capacity_; i++) {
+    auto& entry = host_table_[i];
+    stream->Write<int32_t>(entry.handle_ref_count);
+    if (extended) {
+      stream->Write<int32_t>(entry.guest_opens);
+    }
+  }
+
+  stream->Write<uint32_t>(table_capacity_);
+  for (uint32_t i = 0; i < table_capacity_; i++) {
+    auto& entry = table_[i];
+    stream->Write<int32_t>(entry.handle_ref_count);
+    if (extended) {
+      stream->Write<int32_t>(entry.guest_opens);
+    }
+  }
+
+  return true;
+}
+
+bool ObjectTable::Restore(ByteStream* stream) {
+  auto capacity = stream->Read<uint32_t>();
+  const bool extended = capacity == UINT32_MAX;
+  if (extended) {
+    if (stream->Read<uint32_t>() != 2) {
+      return false;
+    }
+    capacity = stream->Read<uint32_t>();
+  }
+  if (capacity && !Resize(capacity, true)) {
+    return false;
+  }
+  for (uint32_t i = 0; i < host_table_capacity_; i++) {
+    auto& entry = host_table_[i];
+    // entry.object = nullptr;
+    entry.handle_ref_count = stream->Read<int32_t>();
+    entry.guest_opens = extended ? stream->Read<int32_t>() : -1;
+  }
+
+  capacity = stream->Read<uint32_t>();
+  if (capacity && !Resize(capacity, false)) {
+    return false;
+  }
+  for (uint32_t i = 0; i < table_capacity_; i++) {
+    auto& entry = table_[i];
+    // entry.object = nullptr;
+    entry.handle_ref_count = stream->Read<int32_t>();
+    entry.guest_opens = extended ? stream->Read<int32_t>() : -1;
+  }
+
+  return true;
+}
+
+X_STATUS ObjectTable::RestoreHandle(X_HANDLE handle, XObject* object) {
+  const bool is_host_object = XObject::is_handle_host_object(handle);
+  uint32_t slot = GetHandleSlot(handle, is_host_object);
+  uint32_t capacity = is_host_object ? host_table_capacity_ : table_capacity_;
+  if (slot >= capacity) {
+    return X_STATUS_INVALID_HANDLE;
+  }
+  auto& entry = is_host_object ? host_table_[slot] : table_[slot];
+  entry.object = object;
+  entry.generation = ++next_generation_;
+  object->Retain();
+
+  return X_STATUS_SUCCESS;
+}
+
+}  // namespace util
+}  // namespace kernel
+}  // namespace xe

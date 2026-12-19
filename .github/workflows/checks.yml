@@ -1,0 +1,118 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: src/xenia/app/blades_ui
+
+jobs:
+  lint:
+    name: Lint and generated files
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: src/xenia/app/blades_ui/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Types, i18n and generated files
+        run: pnpm run check
+
+  test:
+    name: Dashboard tests
+    # The dashboard harness launches a headless Chromium. Google Chrome is
+    # preinstalled on the macOS runner images; Metal GPU passthrough is not.
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      BLADES_BROWSER: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: src/xenia/app/blades_ui/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Dashboard unit, navigation and contrast tests
+        run: pnpm test
+
+  repository:
+    name: Scripts and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Bash syntax
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' script; do
+            echo "bash -n $script"
+            bash -n "$script"
+          done < <(find tools -name '*.sh' -print0)
+
+      - name: Node syntax
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' script; do
+            echo "node --check $script"
+            node --check "$script"
+          done < <(find tools -name '*.mjs' -print0)
+
+      - name: Python syntax
+        run: |
+          set -euo pipefail
+          while IFS= read -r -d '' script; do
+            echo "py_compile $script"
+            python3 -m py_compile "$script"
+          done < <(find tools -name '*.py' -print0)
+
+      - name: Documentation links
+        run: python3 tools/docs/check_links.py
+
+      - name: README images
+        run: |
+          set -euo pipefail
+          for image in docs/images/dashboard.webp docs/images/library.webp \
+                       docs/images/settings.webp docs/images/controller.webp; do
+            test -s "$image" || { echo "missing $image"; exit 1; }
+          done

@@ -1,0 +1,783 @@
+# third_party/CMakeLists.txt - All third-party library targets.
+
+# Suppress warnings for all third-party code.
+add_compile_options(-w)
+
+# ==============================================================================
+# xbyak_aarch64 (ARM64 JIT assembler)
+# ==============================================================================
+if(XE_TARGET_AARCH64)
+  add_library(xbyak_aarch64 STATIC
+    xbyak_aarch64/src/xbyak_aarch64_impl.cpp
+    xbyak_aarch64/src/util_impl.cpp
+  )
+  target_include_directories(xbyak_aarch64 PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/xbyak_aarch64
+    ${CMAKE_CURRENT_SOURCE_DIR}/xbyak_aarch64/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/xbyak_aarch64/xbyak_aarch64
+  )
+  target_compile_options(xbyak_aarch64 PRIVATE -w)
+endif()
+
+# ==============================================================================
+# aes_128
+# ==============================================================================
+add_library(aes_128 STATIC
+  aes_128/unroll/aes.c
+)
+target_include_directories(aes_128 PUBLIC aes_128)
+
+# ==============================================================================
+# capstone
+# ==============================================================================
+add_library(capstone STATIC
+  capstone/cs.c
+  capstone/MCInst.c
+  capstone/MCInstPrinter.c
+  capstone/MCInstrDesc.c
+  capstone/MCRegisterInfo.c
+  capstone/SStream.c
+  capstone/utils.c
+  capstone/Mapping.c
+)
+# Architecture-specific capstone files
+if(XE_TARGET_AARCH64)
+  file(GLOB _capstone_arch_c "capstone/arch/AArch64/*.c")
+  file(GLOB _capstone_arch_h "capstone/arch/AArch64/*.h")
+  file(GLOB _capstone_arch_inc "capstone/arch/AArch64/*.inc")
+  target_sources(capstone PRIVATE ${_capstone_arch_c} ${_capstone_arch_h} ${_capstone_arch_inc})
+  target_compile_definitions(capstone PRIVATE
+    CAPSTONE_HAS_ARM64
+    CAPSTONE_HAS_AARCH64
+    CAPSTONE_USE_SYS_DYN_MEM
+  )
+else()
+  file(GLOB _capstone_x86_c "capstone/arch/X86/*.c")
+  file(GLOB _capstone_x86_h "capstone/arch/X86/*.h")
+  file(GLOB _capstone_x86_inc "capstone/arch/X86/*.inc")
+  list(FILTER _capstone_x86_c EXCLUDE REGEX "X86ATTInstPrinter\\.c$")
+  list(FILTER _capstone_x86_inc EXCLUDE REGEX "reduce\\.inc$")
+  target_sources(capstone PRIVATE ${_capstone_x86_c} ${_capstone_x86_h} ${_capstone_x86_inc})
+  target_compile_definitions(capstone PRIVATE
+    CAPSTONE_X86_ATT_DISABLE
+    CAPSTONE_HAS_X86
+    CAPSTONE_USE_SYS_DYN_MEM
+  )
+endif()
+target_include_directories(capstone PUBLIC capstone/include PRIVATE capstone)
+# Force all capstone sources to compile as C
+file(GLOB_RECURSE _capstone_all_c "capstone/*.c")
+set_source_files_properties(${_capstone_all_c} PROPERTIES LANGUAGE C)
+
+# ==============================================================================
+# cxxopts (header-only)
+# ==============================================================================
+add_library(cxxopts INTERFACE)
+target_include_directories(cxxopts INTERFACE cxxopts/include)
+
+# ==============================================================================
+# tomlplusplus (header-only)
+# ==============================================================================
+add_library(tomlplusplus INTERFACE)
+target_include_directories(tomlplusplus INTERFACE tomlplusplus/include)
+
+# ==============================================================================
+# dxbc
+# ==============================================================================
+add_library(dxbc STATIC
+  dxbc/DXBCChecksum.cpp
+)
+target_include_directories(dxbc PUBLIC dxbc)
+
+# ==============================================================================
+# fmt
+# ==============================================================================
+add_library(fmt STATIC
+  fmt/src/format.cc
+  fmt/src/os.cc
+)
+target_include_directories(fmt PUBLIC fmt/include)
+
+# ==============================================================================
+# imgui
+# ==============================================================================
+add_library(imgui STATIC
+  imgui/imgui.cpp
+  imgui/imgui_demo.cpp
+  imgui/imgui_draw.cpp
+  imgui/imgui_tables.cpp
+  imgui/imgui_widgets.cpp
+)
+target_include_directories(imgui PUBLIC imgui PRIVATE stb)
+
+# ==============================================================================
+# mspack
+# ==============================================================================
+add_library(mspack STATIC
+  mspack/logging.cc
+  mspack/lzxd.c
+  mspack/system.c
+)
+target_compile_definitions(mspack PRIVATE HAVE_CONFIG_H)
+target_include_directories(mspack PUBLIC mspack)
+target_link_libraries(mspack PUBLIC xenia-base)
+
+# ==============================================================================
+# pugixml
+# ==============================================================================
+add_library(pugixml STATIC
+  pugixml/src/pugixml.cpp
+)
+target_include_directories(pugixml PUBLIC pugixml/src)
+
+# ==============================================================================
+# snappy
+# ==============================================================================
+# Generate snappy-stubs-public.h if missing. The nested configure targets a
+# build-tree directory so the submodule working tree stays pristine.
+set(_snappy_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/snappy-gen")
+if(NOT EXISTS "${_snappy_gen_dir}/snappy-stubs-public.h")
+  if(XE_TARGET_X86_64)
+    set(_snappy_avx_flag "-DSNAPPY_REQUIRE_AVX=ON")
+  else()
+    set(_snappy_avx_flag "-DSNAPPY_REQUIRE_AVX=OFF")
+  endif()
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DSNAPPY_BUILD_TESTS=OFF
+      -DSNAPPY_BUILD_BENCHMARKS=OFF
+      ${_snappy_avx_flag}
+      ${CMAKE_CURRENT_SOURCE_DIR}/snappy
+      -B${_snappy_gen_dir}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+endif()
+add_library(snappy STATIC
+  snappy/snappy-internal.h
+  snappy/snappy-sinksource.cc
+  snappy/snappy-sinksource.h
+  snappy/snappy-stubs-internal.cc
+  snappy/snappy-stubs-internal.h
+  "${_snappy_gen_dir}/snappy-stubs-public.h"
+  snappy/snappy.cc
+  snappy/snappy.h
+)
+target_include_directories(snappy PUBLIC "${_snappy_gen_dir}" snappy)
+
+# ==============================================================================
+# d3d11-tessellator (Microsoft D3D11 reference tessellator, MIT; see README.md)
+# ==============================================================================
+add_library(d3d11-tessellator STATIC
+  d3d11-tessellator/tessellator.cpp
+)
+target_include_directories(d3d11-tessellator PUBLIC d3d11-tessellator)
+target_compile_options(d3d11-tessellator PRIVATE -w)
+
+# ==============================================================================
+# xxhash
+# ==============================================================================
+add_library(xxhash STATIC
+  xxhash/xxhash.c
+)
+target_include_directories(xxhash PUBLIC xxhash)
+
+# ==============================================================================
+# zstd
+# ==============================================================================
+file(GLOB_RECURSE _zstd_common "zstd/lib/common/*.c" "zstd/lib/common/*.h")
+list(FILTER _zstd_common EXCLUDE REGEX "threading\\.c$")
+file(GLOB_RECURSE _zstd_compress "zstd/lib/compress/*.c" "zstd/lib/compress/*.h")
+file(GLOB_RECURSE _zstd_decompress "zstd/lib/decompress/*.c" "zstd/lib/decompress/*.h")
+add_library(zstd STATIC
+  zstd/lib/zstd.h
+  ${_zstd_common}
+  ${_zstd_compress}
+  ${_zstd_decompress}
+)
+target_include_directories(zstd PUBLIC zstd/lib PRIVATE zstd/lib/common)
+target_compile_definitions(zstd PRIVATE
+  XXH_NAMESPACE=ZSTD_
+  ZSTD_LEGACY_SUPPORT=0
+)
+if(XE_TARGET_X86_64)
+  enable_language(ASM)
+  target_sources(zstd PRIVATE zstd/lib/decompress/huf_decompress_amd64.S)
+else()
+  target_compile_definitions(zstd PRIVATE ZSTD_DISABLE_ASM)
+endif()
+
+# ==============================================================================
+# zarchive
+# ==============================================================================
+add_library(zarchive STATIC
+  zarchive/include/zarchive/zarchivecommon.h
+  zarchive/include/zarchive/zarchivereader.h
+  zarchive/include/zarchive/zarchivewriter.h
+  zarchive/src/zarchivereader.cpp
+  zarchive/src/zarchivewriter.cpp
+  zarchive/src/sha_256.c
+  zarchive/src/sha_256.h
+)
+target_include_directories(zarchive PUBLIC zarchive/include PRIVATE zstd/lib)
+target_link_libraries(zarchive PUBLIC zstd)
+
+# ==============================================================================
+# zlib-ng
+# ==============================================================================
+# Generate headers if missing
+set(_zlibng_needs_configure FALSE)
+foreach(_hdr zlib-ng.h zconf-ng.h zlib_name_mangling-ng.h gzread.c)
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/zlib-ng/${_hdr}")
+    set(_zlibng_needs_configure TRUE)
+    break()
+  endif()
+endforeach()
+if(_zlibng_needs_configure)
+  execute_process(
+    COMMAND ${CMAKE_COMMAND}
+      -DZLIB_ENABLE_TESTS=OFF
+      -DWITH_GTEST=OFF
+      ${CMAKE_CURRENT_SOURCE_DIR}/zlib-ng
+      -B${CMAKE_CURRENT_SOURCE_DIR}/zlib-ng
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  )
+endif()
+file(GLOB _zlibng_c "zlib-ng/*.c")
+file(GLOB _zlibng_generic "zlib-ng/arch/generic/*.c")
+if(XE_TARGET_AARCH64)
+  file(GLOB _zlibng_arch "zlib-ng/arch/arm/*.c")
+  list(FILTER _zlibng_arch EXCLUDE REGEX "armv6")
+  add_library(zlib-ng STATIC
+    ${_zlibng_c}
+    ${_zlibng_arch}
+    ${_zlibng_generic}
+  )
+  target_compile_definitions(zlib-ng PRIVATE
+    ARM_FEATURES
+    ARM_NEON
+    ARM_NEON_HASLD4
+    ARM_ACLE
+    HAVE_ARM_ACLE_H
+    WITH_GZFILEOP
+  )
+  target_compile_definitions(zlib-ng PRIVATE HAVE_BUILTIN_CTZ HAVE_BUILTIN_CTZLL)
+else()
+  file(GLOB _zlibng_x86 "zlib-ng/arch/x86/*.c")
+  add_library(zlib-ng STATIC
+    ${_zlibng_c}
+    ${_zlibng_x86}
+    ${_zlibng_generic}
+  )
+  target_compile_definitions(zlib-ng PRIVATE
+    X86_FEATURES
+    X86_HAVE_XSAVE_INTRIN
+    X86_SSE2
+    X86_SSSE3
+    X86_SSE42
+    X86_AVX2
+    X86_AVX512
+    X86_AVX512VNNI
+    WITH_GZFILEOP
+  )
+  # GCC/Clang have native __builtin_ctz/__builtin_ctzll. Defining these
+  # enables optimized compare256 and longest_match codepaths.
+  target_compile_definitions(zlib-ng PRIVATE HAVE_BUILTIN_CTZ HAVE_BUILTIN_CTZLL)
+  # GCC/Clang need per-file ISA flags
+  set_source_files_properties(
+    zlib-ng/arch/x86/adler32_avx2.c
+    zlib-ng/arch/x86/chunkset_avx2.c
+    zlib-ng/arch/x86/compare256_avx2.c
+    zlib-ng/arch/x86/slide_hash_avx2.c
+    PROPERTIES COMPILE_OPTIONS "-mavx2;-mbmi2"
+  )
+  set_source_files_properties(
+    zlib-ng/arch/x86/adler32_avx512.c
+    zlib-ng/arch/x86/chunkset_avx512.c
+    PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512vl;-mavx512bw;-mbmi2"
+  )
+  set_source_files_properties(
+    zlib-ng/arch/x86/adler32_avx512_vnni.c
+    PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512vl;-mavx512bw;-mavx512vnni;-mbmi2"
+  )
+endif()
+target_include_directories(zlib-ng PUBLIC zlib-ng)
+
+# ==============================================================================
+# SDL2
+# ==============================================================================
+if(APPLE)
+  # macOS builds SDL3 from the vendored submodule (third_party/SDL3), static,
+  # through its own CMake: no system SDL needed, and its CoreAudio/IOKit/
+  # GameController backends and frameworks come through the target. SDL3
+  # rather than SDL2 for its controller drivers: SDL 2.32 has none for newer
+  # pads (an 8BitDo Ultimate 2 over Bluetooth reported no rumble; SDL 3.4's
+  # HIDAPI 8BitDo driver drives it). The app uses audio, events and gamepads
+  # only, so the subsystems that would pull in rendering are left out.
+  # third_party/SDL2 stays for the Linux sources, which are not built here.
+  set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+  set(SDL_STATIC ON CACHE BOOL "" FORCE)
+  set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+  set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+  set(SDL_GPU OFF CACHE BOOL "" FORCE)
+  set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+  set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+  set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+  set(SDL_TRAY OFF CACHE BOOL "" FORCE)
+  add_subdirectory(SDL3 EXCLUDE_FROM_ALL)
+  # The rest of the tree links the target name "SDL3".
+  if(NOT TARGET SDL3)
+    add_library(SDL3 ALIAS SDL3-static)
+  endif()
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Use system SDL2 on Linux
+  add_library(SDL2 INTERFACE)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL2_PKG REQUIRED sdl2)
+  target_include_directories(SDL2 INTERFACE ${SDL2_PKG_INCLUDE_DIRS})
+  target_link_libraries(SDL2 INTERFACE ${SDL2_PKG_LDFLAGS})
+  target_compile_options(SDL2 INTERFACE ${SDL2_PKG_CFLAGS_OTHER})
+endif()
+
+# ==============================================================================
+# FFmpeg (source in FFmpeg submodule, config overlay in ffmpeg-xenia)
+# ==============================================================================
+set(XE_HAS_GAS_ASM FALSE)
+if(XE_TARGET_AARCH64)
+  enable_language(ASM)
+  set(XE_HAS_GAS_ASM TRUE)
+endif()
+
+# Helper: adds GAS-syntax .S files to the target when assembly is enabled.
+function(xe_add_gas_sources target)
+  if(NOT XE_HAS_GAS_ASM)
+    return()
+  endif()
+  target_sources(${target} PRIVATE ${ARGN})
+endfunction()
+
+# Common function to apply shared FFmpeg settings to a target.
+function(ffmpeg_common target)
+  target_compile_definitions(${target} PRIVATE
+    HAVE_AV_CONFIG_H
+    _USE_MATH_DEFINES
+  )
+  target_include_directories(${target} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/ffmpeg-xenia
+    ${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg
+  )
+
+  target_include_directories(${target} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg/compat/atomics/gcc
+  )
+
+  # Suppress all warnings for FFmpeg code
+  target_compile_options(${target} PRIVATE -w)
+
+  # All FFmpeg source is C
+  set_target_properties(${target} PROPERTIES LINKER_LANGUAGE C)
+endfunction()
+
+# --- libavutil ---
+add_library(libavutil STATIC
+  FFmpeg/libavutil/adler32.c
+  FFmpeg/libavutil/aes.c
+  FFmpeg/libavutil/aes_ctr.c
+  FFmpeg/libavutil/audio_fifo.c
+  FFmpeg/libavutil/avstring.c
+  FFmpeg/libavutil/avsscanf.c
+  FFmpeg/libavutil/base64.c
+  FFmpeg/libavutil/blowfish.c
+  FFmpeg/libavutil/bprint.c
+  FFmpeg/libavutil/buffer.c
+  FFmpeg/libavutil/cast5.c
+  FFmpeg/libavutil/camellia.c
+  FFmpeg/libavutil/channel_layout.c
+  FFmpeg/libavutil/csp.c
+  FFmpeg/libavutil/cpu.c
+  FFmpeg/libavutil/crc.c
+  FFmpeg/libavutil/des.c
+  FFmpeg/libavutil/dict.c
+  FFmpeg/libavutil/display.c
+  FFmpeg/libavutil/dovi_meta.c
+  FFmpeg/libavutil/downmix_info.c
+  FFmpeg/libavutil/encryption_info.c
+  FFmpeg/libavutil/error.c
+  FFmpeg/libavutil/eval.c
+  FFmpeg/libavutil/fifo.c
+  FFmpeg/libavutil/file.c
+  FFmpeg/libavutil/file_open.c
+  FFmpeg/libavutil/float_dsp.c
+  FFmpeg/libavutil/fixed_dsp.c
+  FFmpeg/libavutil/frame.c
+  FFmpeg/libavutil/hash.c
+  FFmpeg/libavutil/hdr_dynamic_metadata.c
+  FFmpeg/libavutil/hmac.c
+  FFmpeg/libavutil/hwcontext.c
+  FFmpeg/libavutil/imgutils.c
+  FFmpeg/libavutil/integer.c
+  FFmpeg/libavutil/intmath.c
+  FFmpeg/libavutil/lfg.c
+  FFmpeg/libavutil/lls.c
+  FFmpeg/libavutil/log.c
+  FFmpeg/libavutil/log2_tab.c
+  FFmpeg/libavutil/mathematics.c
+  FFmpeg/libavutil/mastering_display_metadata.c
+  FFmpeg/libavutil/md5.c
+  FFmpeg/libavutil/mem.c
+  FFmpeg/libavutil/murmur3.c
+  FFmpeg/libavutil/opt.c
+  FFmpeg/libavutil/parseutils.c
+  FFmpeg/libavutil/pixdesc.c
+  FFmpeg/libavutil/pixelutils.c
+  FFmpeg/libavutil/random_seed.c
+  FFmpeg/libavutil/rational.c
+  FFmpeg/libavutil/reverse.c
+  FFmpeg/libavutil/rc4.c
+  FFmpeg/libavutil/ripemd.c
+  FFmpeg/libavutil/samplefmt.c
+  FFmpeg/libavutil/sha.c
+  FFmpeg/libavutil/sha512.c
+  FFmpeg/libavutil/slicethread.c
+  FFmpeg/libavutil/spherical.c
+  FFmpeg/libavutil/stereo3d.c
+  FFmpeg/libavutil/threadmessage.c
+  FFmpeg/libavutil/time.c
+  FFmpeg/libavutil/timecode.c
+  FFmpeg/libavutil/tree.c
+  FFmpeg/libavutil/twofish.c
+  FFmpeg/libavutil/utils.c
+  FFmpeg/libavutil/xga_font_data.c
+  FFmpeg/libavutil/xtea.c
+  FFmpeg/libavutil/tea.c
+  FFmpeg/libavutil/tx.c
+  FFmpeg/libavutil/tx_float.c
+  FFmpeg/libavutil/tx_double.c
+  FFmpeg/libavutil/tx_int32.c
+  FFmpeg/libavutil/video_enc_params.c
+  FFmpeg/libavutil/film_grain_params.c
+  FFmpeg/libavutil/side_data.c
+  FFmpeg/libavutil/refstruct.c
+  FFmpeg/libavutil/container_fifo.c
+  FFmpeg/libavutil/float_scalarproduct.c
+  FFmpeg/libavutil/timecode_internal.c
+  FFmpeg/libavutil/iamf.c
+  FFmpeg/libavutil/timestamp.c
+)
+# x86 platform files
+if(XE_TARGET_X86_64)
+  target_sources(libavutil PRIVATE
+    FFmpeg/libavutil/x86/cpu.c
+    FFmpeg/libavutil/x86/fixed_dsp_init.c
+    FFmpeg/libavutil/x86/float_dsp_init.c
+    FFmpeg/libavutil/x86/imgutils_init.c
+    FFmpeg/libavutil/x86/lls_init.c
+    FFmpeg/libavutil/x86/tx_float_init.c
+  )
+endif()
+# aarch64 platform files
+if(XE_TARGET_AARCH64)
+  target_sources(libavutil PRIVATE
+    FFmpeg/libavutil/aarch64/cpu.c
+  )
+  if(XE_HAS_GAS_ASM)
+    # NEON init files reference symbols from the .S files, so both must
+    # be included together. Requires a GAS-compatible assembler (gcc/clang).
+    target_sources(libavutil PRIVATE
+      FFmpeg/libavutil/aarch64/float_dsp_init.c
+      FFmpeg/libavutil/aarch64/tx_float_init.c
+    )
+    xe_add_gas_sources(libavutil
+      FFmpeg/libavutil/aarch64/float_dsp_neon.S
+      FFmpeg/libavutil/aarch64/tx_float_neon.S
+    )
+  endif()
+endif()
+ffmpeg_common(libavutil)
+
+# --- libavcodec ---
+add_library(libavcodec STATIC
+  FFmpeg/libavcodec/ac3.c
+  FFmpeg/libavcodec/ac3_channel_layout_tab.c
+  FFmpeg/libavcodec/ac3_parser.c
+  FFmpeg/libavcodec/ac3dsp.c
+  FFmpeg/libavcodec/ac3enc.c
+  FFmpeg/libavcodec/ac3enc_float.c
+  FFmpeg/libavcodec/ac3tab.c
+  FFmpeg/libavcodec/adts_parser.c
+  FFmpeg/libavcodec/allcodecs.c
+  FFmpeg/libavcodec/audiodsp.c
+  FFmpeg/libavcodec/avcodec.c
+  FFmpeg/libavcodec/avdct.c
+  FFmpeg/libavcodec/kbdwin.c
+  FFmpeg/libavcodec/me_cmp.c
+  FFmpeg/libavcodec/packet.c
+  FFmpeg/libavcodec/bitstream.c
+  FFmpeg/libavcodec/bitstream_filters.c
+  FFmpeg/libavcodec/bsf.c
+  FFmpeg/libavcodec/codec_desc.c
+  FFmpeg/libavcodec/codec_par.c
+  FFmpeg/libavcodec/d3d11va.c
+  FFmpeg/libavcodec/decode.c
+  FFmpeg/libavcodec/dirac.c
+  FFmpeg/libavcodec/dv_profile.c
+  FFmpeg/libavcodec/encode.c
+  FFmpeg/libavcodec/imgconvert.c
+  FFmpeg/libavcodec/jni.c
+  FFmpeg/libavcodec/mathtables.c
+  FFmpeg/libavcodec/mediacodec.c
+  FFmpeg/libavcodec/mpeg12framerate.c
+  FFmpeg/libavcodec/options.c
+  FFmpeg/libavcodec/parser.c
+  FFmpeg/libavcodec/parsers.c
+  FFmpeg/libavcodec/profiles.c
+  FFmpeg/libavcodec/qsv_api.c
+  FFmpeg/libavcodec/raw.c
+  FFmpeg/libavcodec/utils.c
+  FFmpeg/libavcodec/vorbis_parser.c
+  FFmpeg/libavcodec/xiph.c
+  FFmpeg/libavcodec/dct32_fixed.c
+  FFmpeg/libavcodec/dct32_float.c
+  FFmpeg/libavcodec/faandct.c
+  FFmpeg/libavcodec/faanidct.c
+  FFmpeg/libavcodec/fdctdsp.c
+  FFmpeg/libavcodec/jfdctfst.c
+  FFmpeg/libavcodec/jfdctint.c
+  FFmpeg/libavcodec/idctdsp.c
+  FFmpeg/libavcodec/simple_idct.c
+  FFmpeg/libavcodec/jrevdct.c
+  FFmpeg/libavcodec/mpegaudio.c
+  FFmpeg/libavcodec/mpegaudiodec_common.c
+  FFmpeg/libavcodec/mpegaudiodsp.c
+  FFmpeg/libavcodec/mpegaudiodsp_data.c
+  FFmpeg/libavcodec/mpegaudiodsp_fixed.c
+  FFmpeg/libavcodec/mpegaudiodsp_float.c
+  FFmpeg/libavcodec/mpegaudiodecheader.c
+  FFmpeg/libavcodec/mpegaudiodata.c
+  FFmpeg/libavcodec/sinewin.c
+  FFmpeg/libavcodec/wma_freqs.c
+  FFmpeg/libavcodec/mpegaudiodec_fixed.c
+  FFmpeg/libavcodec/mpegaudiodec_float.c
+  FFmpeg/libavcodec/wmaprodec.c
+  FFmpeg/libavcodec/wma.c
+  FFmpeg/libavcodec/wma_common.c
+  FFmpeg/libavcodec/wmadec.c
+  FFmpeg/libavcodec/aactab.c
+  FFmpeg/libavcodec/mpegaudio_parser.c
+  FFmpeg/libavcodec/pthread.c
+  FFmpeg/libavcodec/pthread_slice.c
+  FFmpeg/libavcodec/pthread_frame.c
+  FFmpeg/libavcodec/get_buffer.c
+  FFmpeg/libavcodec/vlc.c
+  FFmpeg/libavcodec/threadprogress.c
+  FFmpeg/libavcodec/bsf/null.c
+  FFmpeg/libavcodec/exif.c
+  FFmpeg/libavcodec/mpegaudiotabs.c
+  FFmpeg/libavcodec/tiff_common.c
+)
+# x86 platform files
+if(XE_TARGET_X86_64)
+  target_sources(libavcodec PRIVATE
+    FFmpeg/libavcodec/x86/constants.c
+    FFmpeg/libavcodec/x86/fdctdsp_init.c
+    FFmpeg/libavcodec/x86/idctdsp_init.c
+    FFmpeg/libavcodec/x86/mpegaudiodsp.c
+    FFmpeg/libavcodec/x86/fdct.c
+  )
+endif()
+# aarch64 platform files
+if(XE_TARGET_AARCH64)
+  if(XE_HAS_GAS_ASM)
+    target_sources(libavcodec PRIVATE
+      FFmpeg/libavcodec/aarch64/ac3dsp_init_aarch64.c
+      FFmpeg/libavcodec/aarch64/idctdsp_init_aarch64.c
+      FFmpeg/libavcodec/aarch64/me_cmp_init_aarch64.c
+      FFmpeg/libavcodec/aarch64/mpegaudiodsp_init.c
+    )
+    xe_add_gas_sources(libavcodec
+      FFmpeg/libavcodec/aarch64/ac3dsp_neon.S
+      FFmpeg/libavcodec/aarch64/idctdsp_neon.S
+      FFmpeg/libavcodec/aarch64/me_cmp_neon.S
+      FFmpeg/libavcodec/aarch64/mpegaudiodsp_neon.S
+      FFmpeg/libavcodec/aarch64/simple_idct_neon.S
+    )
+  endif()
+endif()
+target_include_directories(libavcodec PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/FFmpeg/libavcodec
+)
+target_link_libraries(libavcodec PRIVATE libavutil)
+ffmpeg_common(libavcodec)
+
+# --- libavformat ---
+add_library(libavformat STATIC
+  FFmpeg/libavformat/allformats.c
+  FFmpeg/libavformat/avio.c
+  FFmpeg/libavformat/aviobuf.c
+  FFmpeg/libavformat/dump.c
+  FFmpeg/libavformat/format.c
+  FFmpeg/libavformat/id3v1.c
+  FFmpeg/libavformat/id3v2.c
+  FFmpeg/libavformat/metadata.c
+  FFmpeg/libavformat/mux.c
+  FFmpeg/libavformat/options.c
+  FFmpeg/libavformat/protocols.c
+  FFmpeg/libavformat/riff.c
+  FFmpeg/libavformat/sdp.c
+  FFmpeg/libavformat/url.c
+  FFmpeg/libavformat/utils.c
+  FFmpeg/libavformat/riffdec.c
+  FFmpeg/libavformat/asfdec_f.c
+  FFmpeg/libavformat/asf.c
+  FFmpeg/libavformat/asfcrypt.c
+  FFmpeg/libavformat/avlanguage.c
+  FFmpeg/libavformat/mp3dec.c
+  FFmpeg/libavformat/replaygain.c
+  FFmpeg/libavformat/file.c
+  FFmpeg/libavformat/demux.c
+  FFmpeg/libavformat/avformat.c
+  FFmpeg/libavformat/seek.c
+  FFmpeg/libavformat/demux_utils.c
+  FFmpeg/libavformat/urldecode.c
+  FFmpeg/libavformat/asf_tags.c
+  FFmpeg/libavformat/to_upper4.c
+)
+target_link_libraries(libavformat PRIVATE libavutil libavcodec)
+ffmpeg_common(libavformat)
+
+# ==============================================================================
+# Metal Shader Converter and dxilconv (Apple only)
+# Native-Metal shader path: DXBC -> DXIL (dxilconv) -> metallib (Metal Shader
+# Converter). Enabled by default on Apple via XENIA_GPU_METAL; the dxilconv
+# target is a heavy nested-LLVM build.
+# ==============================================================================
+if(APPLE AND XENIA_GPU_METAL)
+  # --- Metal Shader Converter (prebuilt Apple dylib) ------------------------
+  set(_xe_msc_root "${CMAKE_CURRENT_SOURCE_DIR}/metal-shader-converter")
+  set(_xe_msc_dylib "${_xe_msc_root}/lib/libmetalirconverter.dylib")
+  if(NOT EXISTS "${_xe_msc_dylib}")
+    message(FATAL_ERROR "Metal Shader Converter dylib not found at ${_xe_msc_dylib}")
+  endif()
+  add_library(xenia-third-party-metal-shader-converter SHARED IMPORTED GLOBAL)
+  set_target_properties(xenia-third-party-metal-shader-converter PROPERTIES
+    IMPORTED_CONFIGURATIONS "Release"
+    IMPORTED_LOCATION "${_xe_msc_dylib}"
+    IMPORTED_LOCATION_RELEASE "${_xe_msc_dylib}"
+    INTERFACE_INCLUDE_DIRECTORIES
+      "${_xe_msc_root}/include;${_xe_msc_root}/include/metal_irconverter;${_xe_msc_root}/include/metal_irconverter_runtime"
+    INTERFACE_COMPILE_DEFINITIONS
+      "METAL_SHADER_CONVERTER_AVAILABLE")
+
+  # --- dxilconv (built from the DXC fork) -----------------------------------
+  set(_xe_dxilconv_root "${CMAKE_CURRENT_SOURCE_DIR}/DirectXShaderCompiler")
+  set(_xe_dxilconv_headers_root "${CMAKE_CURRENT_SOURCE_DIR}/DirectX-Headers/include")
+
+  # The XE_DXILCONV_NO_SPIRV opt-out (skip the fork's non-Windows SPIR-V
+  # codegen auto-enable so SPIRV-Tools submodules are not required) is
+  # committed on the submodule's pinned branch; the configure step no longer
+  # mutates the submodule working tree.
+
+  if(XE_TARGET_X86_64)
+    set(_xe_dxilconv_build_dir "${_xe_dxilconv_root}/build_dxilconv_macos_x86_64")
+    set(_xe_dxilconv_arch "x86_64")
+    set(_xe_dxilconv_triple "x86_64-apple-darwin")
+  else()
+    set(_xe_dxilconv_build_dir "${_xe_dxilconv_root}/build_dxilconv_macos")
+    set(_xe_dxilconv_arch "arm64")
+    set(_xe_dxilconv_triple "arm64-apple-darwin")
+  endif()
+  set(_xe_dxilconv_dylib "${_xe_dxilconv_build_dir}/lib/libdxilconv.dylib")
+  # CMake's bare --parallel becomes an unbounded make -j with Unix Makefiles on
+  # some hosts; DXC spawns large native TableGen tools, so keep it bounded.
+  set(_xe_dxilconv_build_jobs 2)
+
+  add_custom_command(
+    OUTPUT "${_xe_dxilconv_dylib}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_xe_dxilconv_build_dir}"
+    COMMAND "${CMAKE_COMMAND}" -G "Unix Makefiles"
+            -S "${_xe_dxilconv_root}" -B "${_xe_dxilconv_build_dir}"
+            "-DD3D12_INCLUDE_DIR=${_xe_dxilconv_headers_root}/directx"
+            "-DDXGI_INCLUDE_DIR=${_xe_dxilconv_headers_root}/directx"
+            "-DWSL_INCLUDE_DIR=${_xe_dxilconv_headers_root}/wsl"
+            -DCMAKE_BUILD_TYPE=Release
+            "-DCMAKE_OSX_ARCHITECTURES=${_xe_dxilconv_arch}"
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
+            -DLLVM_TARGETS_TO_BUILD=None
+            -DLLVM_EXPERIMENTAL_TARGETS_TO_BUILD=
+            "-DLLVM_DEFAULT_TARGET_TRIPLE=${_xe_dxilconv_triple}"
+            -DLLVM_INSTALL_TOOLCHAIN_ONLY=ON -DLLVM_INCLUDE_TOOLS=OFF
+            -DLLVM_BUILD_TOOLS=OFF -DLLVM_ENABLE_THREADS=ON -DLLVM_ENABLE_PIC=ON
+            -DLLVM_BUILD_32_BITS=OFF -DBUILD_SHARED_LIBS=OFF
+            -DLLVM_OPTIMIZED_TABLEGEN=ON -DLLVM_USE_INTEL_JITEVENTS=OFF
+            -DLLVM_ENABLE_ZLIB=ON -DLLVM_ENABLE_TERMINFO=OFF
+            -DLLVM_ENABLE_LIBXML2=OFF -DCLANG_BUILD_EXAMPLES=OFF
+            -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF
+            -DLLVM_INCLUDE_DOCS=OFF -DCLANG_INCLUDE_TESTS=OFF
+            -DHLSL_INCLUDE_TESTS=OFF -DENABLE_SPIRV_CODEGEN=OFF
+            -DXE_DXILCONV_NO_SPIRV=ON -DSPIRV_BUILD_TESTS=OFF
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_ARCMT=OFF
+            -DLLVM_ENABLE_BINDINGS=OFF -DLLVM_ENABLE_EH=ON -DLLVM_ENABLE_RTTI=ON
+            -DLLVM_REQUIRES_EH=ON -DLLVM_REQUIRES_RTTI=ON
+            -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+            -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON
+            -DCMAKE_CXX_EXTENSIONS=OFF "-DCMAKE_C_FLAGS="
+            "-DCMAKE_CXX_FLAGS=-stdlib=libc++ -Wno-unknown-warning-option -Wno-deprecated-declarations -Wno-deprecated -Wno-deprecated-literal-operator -Wno-invalid-specialization -Wno-nontrivial-memcall"
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+    COMMAND "${CMAKE_COMMAND}" --build "${_xe_dxilconv_build_dir}"
+            --target dxilconv --config Release --parallel ${_xe_dxilconv_build_jobs}
+    DEPENDS
+      "${_xe_dxilconv_root}/projects/dxilconv/include/DxbcConverter.h"
+      "${_xe_dxilconv_root}/projects/dxilconv/tools/dxilconv/dxilconv_unix.cpp"
+      "${_xe_dxilconv_root}/projects/dxilconv/tools/dxbc2dxil/dxbc2dxil_unix.cpp"
+    COMMENT "Building dxilconv (DXBC->DXIL) for the native Metal shader path"
+    VERBATIM)
+  add_custom_target(xenia-third-party-dxilconv-build
+    DEPENDS "${_xe_dxilconv_dylib}")
+
+  add_library(xenia-third-party-dxilconv SHARED IMPORTED GLOBAL)
+  add_dependencies(xenia-third-party-dxilconv xenia-third-party-dxilconv-build)
+  set_target_properties(xenia-third-party-dxilconv PROPERTIES
+    IMPORTED_CONFIGURATIONS "Release"
+    IMPORTED_LOCATION "${_xe_dxilconv_dylib}"
+    IMPORTED_LOCATION_RELEASE "${_xe_dxilconv_dylib}"
+    INTERFACE_INCLUDE_DIRECTORIES
+      "${_xe_dxilconv_root}/include;${_xe_dxilconv_root}/projects/dxilconv/include")
+  # libdxilconv.dylib's install name is @rpath/...; CMake only infers build
+  # rpaths from imported locations that exist at generate time, so a fresh
+  # checkout (dylib not yet built) would link consumers without the rpath.
+  # When the dylib already exists, CMake infers the rpath automatically; add
+  # the explicit usage requirement only then to avoid a duplicate -rpath.
+  if(NOT EXISTS "${_xe_dxilconv_dylib}")
+    set_property(TARGET xenia-third-party-dxilconv APPEND PROPERTY
+      INTERFACE_LINK_OPTIONS "SHELL:-Wl,-rpath,${_xe_dxilconv_build_dir}/lib")
+  endif()
+endif()
+
+# ==============================================================================
+# libusb (static macOS IOKit backend for the Kinect USB camera, motor and audio)
+# ==============================================================================
+if(APPLE)
+  add_library(libusb STATIC
+    libusb/libusb/core.c
+    libusb/libusb/descriptor.c
+    libusb/libusb/hotplug.c
+    libusb/libusb/io.c
+    libusb/libusb/strerror.c
+    libusb/libusb/sync.c
+    libusb/libusb/os/darwin_usb.c
+    libusb/libusb/os/events_posix.c
+    libusb/libusb/os/threads_posix.c
+  )
+  target_include_directories(libusb
+    PUBLIC
+      ${CMAKE_CURRENT_SOURCE_DIR}/libusb/libusb
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/libusb/Xcode
+      ${CMAKE_CURRENT_SOURCE_DIR}/libusb/libusb/os
+  )
+  target_compile_options(libusb PRIVATE -w)
+  target_link_libraries(libusb INTERFACE
+    "-framework CoreFoundation"
+    "-framework IOKit"
+    "-framework Security"
+  )
+endif()

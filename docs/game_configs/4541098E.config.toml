@@ -1,0 +1,24 @@
+# XenNative built-in per-title config: Crysis 3 (4541098E).
+# Some of the title's draws export data to memory from vertex shaders that
+# also rasterize, and later draws read it back as vertex data. With those
+# exports dropped (the default, for their cost elsewhere) the first mission's
+# geometry explodes into streaks fanning out from one point; with them routed
+# the weapon, hands and level render solid at the same 31 fps. Canary needs
+# readback_memexport for the same "vertex explosions".
+# The first mission still renders washed out (over-exposed) on Metal with
+# this setting; that is a separate, open defect.
+[GPU]
+metal_memexport_raster = true
+
+# The job system's workers wait for a ring slot's ready word and then read the
+# job from the slot with no barrier between the two loads. The in-order Xenon
+# (and x86) never performs the second load first; ARM does, so a worker could
+# see the new ready word but the slot's previous job, and run an old queue
+# drain a second time: it replays the whole 128-slot queue, then spins forever
+# on the queue's consumer count (the freeze, ~1 in 5 soak runs on the M4 mini,
+# 4 of 20). Loads in the worker loop (82DE07A8) and the drain (82DE00B0) are
+# compiled in order.
+# Guest probes showed two workers draining queue 4C6FFC90 at once; with
+# this setting 12 of 12 soak runs were clean on the M4 mini.
+[CPU]
+jit_ordered_load_functions = "82DE07A8,82DE00B0"

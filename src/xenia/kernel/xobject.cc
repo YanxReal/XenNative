@@ -1,0 +1,743 @@
+/**
+ ******************************************************************************
+ * Xenia : Xbox 360 Emulator Research Project                                 *
+ ******************************************************************************
+ * Copyright 2022 Ben Vanik. All rights reserved.                             *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#include "xenia/kernel/xobject.h"
+
+#include "xenia/base/byte_stream.h"
+#include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/util/shim_utils.h"
+#include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
+#include "xenia/kernel/xenumerator.h"
+#include "xenia/kernel/xevent.h"
+#include "xenia/kernel/xfile.h"
+#include "xenia/kernel/xmodule.h"
+#include "xenia/kernel/xmutant.h"
+#include "xenia/kernel/xnotifylistener.h"
+#include "xenia/kernel/xsemaphore.h"
+#include "xenia/kernel/xsymboliclink.h"
+#include "xenia/kernel/xthread.h"
+#include "xenia/kernel/xtimer.h"
+#include "xenia/xbox.h"
+
+DECLARE_bool(guest_wait_profile);  // defined in xthread.cc
+
+namespace xe {
+namespace kernel {
+
+// Attribute a completed object wait to the calling guest thread, if profiling
+// is on (--guest_wait_profile). |waited_ns| is measured host block time.
+static void ProfileObjectWait(XObject* object, uint64_t waited_ns,
+                              bool timed_out) {
+  auto current_thread = XThread::GetCurrentThread();
+  if (current_thread) {
+    current_thread->NoteObjectWait(object, waited_ns, timed_out);
+  }
+}
+
+XObject::XObject(Type type)
+    : kernel_state_(nullptr), pointer_ref_count_(1), type_(type) {
+  handles_.reserve(10);
+}
+
+XObject::XObject(KernelState* kernel_state, Type type, bool host_object)
+    : kernel_state_(kernel_state),
+      type_(type),
+      pointer_ref_count_(1),
+      guest_object_ptr_(0),
+      allocated_guest_object_(false),
+      host_object_(host_object) {
+  handles_.reserve(10);
+
+  // TODO: Assert kernel_state != nullptr in this constructor.
+  if (kernel_state) {
+    kernel_state->object_table()->AddHandle(this, nullptr);
+  }
+}
+
+XObject::~XObject() {
+  assert_true(handles_.empty());
+  assert_zero(pointer_ref_count_);
+
+  if (allocated_guest_object_) {
+    uint32_t ptr = guest_object_ptr_ - sizeof(X_OBJECT_HEADER);
+    auto header = memory()->TranslateVirtual<X_OBJECT_HEADER*>(ptr);
+
+    // Free the object type, unless it's one of the exported ones
+    const uint32_t type_ptr = header->object_type_ptr;
+    const uint32_t globals = kernel_state_->GetKernelGuestGlobals();
+    if (type_ptr && (type_ptr < globals ||
+                     type_ptr >= globals + sizeof(KernelGuestGlobals))) {
+      memory()->SystemHeapFree(type_ptr);
+    }
+
+    memory()->SystemHeapFree(ptr);
+  }
+}
+
+Emulator* XObject::emulator() const { return kernel_state_->emulator_; }
+KernelState* XObject::kernel_state() const { return kernel_state_; }
+Memory* XObject::memory() const { return kernel_state_->memory(); }
+
+XObject::Type XObject::type() const { return type_; }
+
+void XObject::RetainHandle() {
+  if (handles_.empty()) {
+    XELOGE("XObject::RetainHandle on {} with no handle left", name_);
+    return;
+  }
+  kernel_state_->object_table()->RetainHandle(handles_[0]);
+}
+
+bool XObject::ReleaseHandle() {
+  // Once the last handle is removed handles_ is empty, and handles_[0] would
+  // read the stale value: a slot the table may already have given to another
+  // object, whose reference this would drop (Bad Company: a thread's release
+  // freed a critical section's native event, and the slot's next owner, a
+  // thread, was then called as an XEvent).
+  if (handles_.empty()) {
+    XELOGE("XObject::ReleaseHandle on {} with no handle left", name_);
+    return false;
+  }
+  // FIXME: Return true when handle is actually released.
+  return kernel_state_->object_table()->ReleaseHandle(handles_[0]) ==
+         X_STATUS_SUCCESS;
+}
+
+// GetNativeObject finds a kernel-created object from its guest header through
+// the handle stashed there, so closing that handle while another stays open
+// would leave the header pointing at a free (or reused) slot. Battlefield 3
+// closes a thread's creation handle and keeps a duplicate: every later
+// ObDereferenceObject on the KTHREAD failed and leaked the reference taken
+// through the duplicate.
+void XObject::OnHandleRemoved(X_HANDLE handle) {
+  if (!guest_object_ptr_ || handles_.empty()) {
+    return;
+  }
+  auto header =
+      memory()->TranslateVirtual<X_DISPATCH_HEADER*>(guest_object_ptr_);
+  if (header->wait_list.flink_ptr == kXObjSignature &&
+      header->wait_list.blink_ptr == handle) {
+    StashHandle(header, handles_[0]);
+  }
+}
+
+void XObject::SetNativeCounts(int32_t pointer_count, int32_t handle_count) {
+  if (!allocated_guest_object_ || !guest_object_ptr_) {
+    return;
+  }
+  auto header = memory()->TranslateVirtual<X_OBJECT_HEADER*>(
+      guest_object_ptr_ - sizeof(X_OBJECT_HEADER));
+  header->pointer_count = pointer_count;
+  header->handle_count = handle_count;
+}
+
+void XObject::Retain() { ++pointer_ref_count_; }
+
+void XObject::Release() {
+  if (--pointer_ref_count_ == 0) {
+    delete this;
+  }
+}
+
+X_STATUS XObject::Delete() {
+  if (kernel_state_ == nullptr) {
+    // Fake return value for api-scanner
+    return X_STATUS_SUCCESS;
+  } else {
+    if (!name_.empty()) {
+      kernel_state_->object_table()->RemoveNameMapping(name_);
+    }
+    if (handles_.empty()) {
+      return X_STATUS_INVALID_HANDLE;
+    }
+    return kernel_state_->object_table()->RemoveHandle(handles_[0]);
+  }
+}
+
+bool XObject::SaveObject(ByteStream* stream) {
+  stream->Write<uint32_t>(allocated_guest_object_);
+  stream->Write<uint32_t>(guest_object_ptr_);
+  stream->Write<uint32_t>(guest_object_type_ptr_.load());
+
+  stream->Write(uint32_t(handles_.size()));
+  stream->Write(&handles_[0], handles_.size() * sizeof(X_HANDLE));
+
+  return true;
+}
+
+bool XObject::RestoreObject(ByteStream* stream) {
+  allocated_guest_object_ = stream->Read<uint32_t>() > 0;
+  guest_object_ptr_ = stream->Read<uint32_t>();
+  guest_object_type_ptr_.store(stream->Read<uint32_t>());
+
+  handles_.resize(stream->Read<uint32_t>());
+  stream->Read(&handles_[0], handles_.size() * sizeof(X_HANDLE));
+
+  // Restore our pointer to our handles in the object table.
+  for (size_t i = 0; i < handles_.size(); i++) {
+    kernel_state_->object_table()->RestoreHandle(handles_[i], this);
+  }
+
+  return true;
+}
+
+void XObject::SetNativeType() {
+  // Use the host object type for these objects.
+  if (allocated_guest_object_) {
+    return;
+  }
+
+  if (guest_object_ptr_ <= sizeof(X_OBJECT_HEADER)) {
+    return;
+  }
+  uint32_t address = guest_object_ptr_ - sizeof(X_OBJECT_HEADER);
+  auto* heap = memory()->LookupHeap(address);
+  if (!heap || heap->QueryRangeAccess(address, guest_object_ptr_ - 1) ==
+                   memory::PageAccess::kNoAccess) {
+    return;
+  }
+  auto header = memory()->TranslateVirtual<X_OBJECT_HEADER*>(address);
+  guest_object_type_ptr_.store(header->object_type_ptr);
+}
+
+object_ref<XObject> XObject::Restore(KernelState* kernel_state, Type type,
+                                     ByteStream* stream) {
+  switch (type) {
+    case Type::Enumerator:
+      break;
+    case Type::Event:
+      return XEvent::Restore(kernel_state, stream);
+    case Type::File:
+      return XFile::Restore(kernel_state, stream);
+    case Type::IOCompletion:
+      break;
+    case Type::Module:
+      return XModule::Restore(kernel_state, stream);
+    case Type::Mutant:
+      return XMutant::Restore(kernel_state, stream);
+    case Type::NotifyListener:
+      return XNotifyListener::Restore(kernel_state, stream);
+    case Type::Semaphore:
+      return XSemaphore::Restore(kernel_state, stream);
+    case Type::Session:
+      break;
+    case Type::Socket:
+      break;
+    case Type::SymbolicLink:
+      return XSymbolicLink::Restore(kernel_state, stream);
+    case Type::Thread:
+      return XThread::Restore(kernel_state, stream);
+    case Type::Timer:
+      break;
+    case Type::Undefined:
+      break;
+  }
+
+  assert_always("No restore handler exists for this object!");
+  return nullptr;
+}
+
+void XObject::SetAttributes(uint32_t obj_attributes_ptr) {
+  if (!obj_attributes_ptr) {
+    return;
+  }
+
+  auto name = util::TranslateAnsiStringAddress(
+      memory(), xe::load_and_swap<uint32_t>(
+                    memory()->TranslateVirtual(obj_attributes_ptr + 4)));
+  if (!name.empty()) {
+    name_ = std::string(name);
+    // A host object's own handle must never reach the guest.
+    auto guest_handle = std::ranges::find_if(
+        handles_, [](X_HANDLE h) { return !is_handle_host_object(h); });
+    kernel_state_->object_table()->AddNameMapping(
+        name_, guest_handle != handles_.end() ? *guest_handle : handles_[0]);
+  }
+}
+
+uint32_t XObject::AbsoluteTimeToMs(int64_t absolute_time) {
+  const int64_t remaining =
+      absolute_time - int64_t(Clock::QueryGuestSystemTime());
+  if (remaining <= 0) {
+    return 0;
+  }
+  // Round up, so the wait does not end before the time.
+  const int64_t ms = (remaining + 9999) / 10000;
+  return ms > 0x7FFFFFFF ? 0x7FFFFFFF : uint32_t(ms);
+}
+
+uint32_t XObject::TimeoutTicksToMs(int64_t timeout_ticks) {
+  if (timeout_ticks >= kAbsoluteTimeoutThreshold) {
+    // An absolute system time (100 ns units since 1601): wait for what is
+    // left of it, or not at all if it has passed (nt_timer_absolute probe).
+    return AbsoluteTimeToMs(timeout_ticks);
+  } else if (timeout_ticks > 0) {
+    // NetDll_WSAWaitForMultipleEvents provides timeout in form of MS.
+    return (uint32_t)timeout_ticks;
+  } else if (timeout_ticks < 0) {
+    // Relative time.
+    return (uint32_t)(-timeout_ticks / 10000);  // Ticks -> MS
+  } else {
+    return 0;
+  }
+}
+
+std::optional<int64_t> XObject::MsToTimeoutTicks(uint32_t milliseconds) {
+  if (milliseconds == UINT32_MAX) {
+    return std::nullopt;
+  }
+
+  return int64_t(-10000) * milliseconds;
+}
+
+X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
+                       uint32_t alertable, uint64_t* opt_timeout) {
+  SyncGuestStateBeforeWait();
+  auto wait_handle = GetWaitHandle();
+  if (!wait_handle) {
+    // Object doesn't support waiting.
+    return X_STATUS_SUCCESS;
+  }
+
+  auto timeout_ms =
+      opt_timeout ? std::chrono::milliseconds(Clock::ScaleGuestDurationMillis(
+                        TimeoutTicksToMs(*opt_timeout)))
+                  : std::chrono::milliseconds::max();
+
+  const bool prof = cvars::guest_wait_profile;
+  const auto wait_start = prof ? std::chrono::steady_clock::now()
+                               : std::chrono::steady_clock::time_point{};
+  // A wait on a signalled object is satisfied before user APCs are delivered,
+  // while an alertable host wait delivers them first, so check the object
+  // without alerting before waiting alertably.
+  auto result = xe::threading::WaitResult::kTimeout;
+
+  if (alertable) {
+    result =
+        xe::threading::Wait(wait_handle, false, std::chrono::milliseconds(0));
+  }
+
+  if (result != xe::threading::WaitResult::kSuccess &&
+      result != xe::threading::WaitResult::kAbandoned) {
+    result =
+        xe::threading::Wait(wait_handle, alertable ? true : false, timeout_ms);
+  }
+  if (prof) {
+    const uint64_t waited_ns =
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now() - wait_start)
+                     .count());
+    ProfileObjectWait(this, waited_ns,
+                      result == xe::threading::WaitResult::kTimeout);
+  }
+
+  switch (result) {
+    case xe::threading::WaitResult::kSuccess:
+    case xe::threading::WaitResult::kUserCallback: {
+      auto current_thread = XThread::GetCurrentThread();
+      if (current_thread) {
+        current_thread->BoostOnWake(priority_increment());
+      }
+      if (result == xe::threading::WaitResult::kSuccess) {
+        WaitCallback();
+        return X_STATUS_SUCCESS;
+      }
+      return X_STATUS_USER_APC;
+    }
+    case xe::threading::WaitResult::kTimeout:
+      xe::threading::MaybeYield();
+      return X_STATUS_TIMEOUT;
+    default:
+    case xe::threading::WaitResult::kAbandoned:
+    case xe::threading::WaitResult::kFailed:
+      return X_STATUS_ABANDONED_WAIT_0;
+  }
+}
+
+X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object,
+                                uint32_t wait_reason, uint32_t processor_mode,
+                                uint32_t alertable, uint64_t* opt_timeout) {
+  auto timeout_ms =
+      opt_timeout ? std::chrono::milliseconds(Clock::ScaleGuestDurationMillis(
+                        TimeoutTicksToMs(*opt_timeout)))
+                  : std::chrono::milliseconds::max();
+
+  const bool prof = cvars::guest_wait_profile;
+  const auto wait_start = prof ? std::chrono::steady_clock::now()
+                               : std::chrono::steady_clock::time_point{};
+  wait_object->SyncGuestStateBeforeWait();
+  signal_object->SyncGuestStateBeforeSignal();
+
+  // As in Wait, a signalled object satisfies the wait before user APCs are
+  // delivered. Signal and check without alerting first, then wait alertably
+  // on the object alone.
+  xe::threading::WaitResult result;
+
+  if (alertable) {
+    result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
+                                          wait_object->GetWaitHandle(), false,
+                                          std::chrono::milliseconds(0));
+
+    if (result == xe::threading::WaitResult::kTimeout) {
+      result = xe::threading::Wait(wait_object->GetWaitHandle(), true,
+                                   timeout_ms);
+    }
+  } else {
+    result = xe::threading::SignalAndWait(signal_object->GetWaitHandle(),
+                                          wait_object->GetWaitHandle(), false,
+                                          timeout_ms);
+  }
+  signal_object->SyncGuestStateAfterSignal();
+  if (prof) {
+    const uint64_t waited_ns =
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now() - wait_start)
+                     .count());
+    ProfileObjectWait(wait_object, waited_ns,
+                      result == xe::threading::WaitResult::kTimeout);
+  }
+
+  switch (result) {
+    case xe::threading::WaitResult::kSuccess:
+    case xe::threading::WaitResult::kUserCallback: {
+      auto current_thread = XThread::GetCurrentThread();
+      if (current_thread) {
+        current_thread->BoostOnWake(wait_object->priority_increment());
+      }
+      if (result == xe::threading::WaitResult::kSuccess) {
+        wait_object->WaitCallback();
+        return X_STATUS_SUCCESS;
+      }
+      return X_STATUS_USER_APC;
+    }
+    case xe::threading::WaitResult::kTimeout:
+      xe::threading::MaybeYield();
+      return X_STATUS_TIMEOUT;
+    default:
+    case xe::threading::WaitResult::kAbandoned:
+    case xe::threading::WaitResult::kFailed:
+      return X_STATUS_ABANDONED_WAIT_0;
+  }
+}
+
+X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
+                               uint32_t wait_type, uint32_t wait_reason,
+                               uint32_t processor_mode, uint32_t alertable,
+                               uint64_t* opt_timeout) {
+  xe::threading::WaitHandle* wait_handles[64];
+
+  for (size_t i = 0; i < count; ++i) {
+    objects[i]->SyncGuestStateBeforeWait();
+    wait_handles[i] = objects[i]->GetWaitHandle();
+    assert_not_null(wait_handles[i]);
+  }
+
+  auto timeout_ms =
+      opt_timeout ? std::chrono::milliseconds(Clock::ScaleGuestDurationMillis(
+                        TimeoutTicksToMs(*opt_timeout)))
+                  : std::chrono::milliseconds::max();
+
+  X_STATUS status;
+  uint32_t boost_increment = 0;
+  const bool prof = cvars::guest_wait_profile;
+  const auto wait_start = prof ? std::chrono::steady_clock::now()
+                               : std::chrono::steady_clock::time_point{};
+  if (wait_type) {
+    // As in Wait, check the objects without alerting before waiting
+    // alertably
+    auto result =
+        std::make_pair(xe::threading::WaitResult::kTimeout, size_t(0));
+
+    if (alertable) {
+      result = xe::threading::WaitAny(wait_handles, count, false,
+                                      std::chrono::milliseconds(0));
+    }
+
+    if (result.first != xe::threading::WaitResult::kSuccess &&
+        result.first != xe::threading::WaitResult::kAbandoned) {
+      result = xe::threading::WaitAny(wait_handles, count,
+                                      alertable ? true : false, timeout_ms);
+    }
+    switch (result.first) {
+      case xe::threading::WaitResult::kSuccess:
+        objects[result.second]->WaitCallback();
+        boost_increment = objects[result.second]->priority_increment();
+        status = X_STATUS(result.second);
+        break;
+      case xe::threading::WaitResult::kUserCallback:
+        status = X_STATUS_USER_APC;
+        break;
+      case xe::threading::WaitResult::kTimeout:
+        xe::threading::MaybeYield();
+        status = X_STATUS_TIMEOUT;
+        break;
+      case xe::threading::WaitResult::kAbandoned:
+        status = X_STATUS(X_STATUS_ABANDONED_WAIT_0 + result.second);
+        break;
+      default:
+      case xe::threading::WaitResult::kFailed:
+        status = X_STATUS_UNSUCCESSFUL;
+        break;
+    }
+  } else {
+    // As in Wait, check the objects without alerting before waiting
+    // alertably. The completing index is kept so a blocked WaitAll still
+    // reports it, as the hardware does.
+    auto result =
+        std::make_pair(xe::threading::WaitResult::kTimeout, size_t(0));
+
+    if (alertable) {
+      result = xe::threading::WaitMultiple(wait_handles, count, true, false,
+                                           std::chrono::milliseconds(0));
+    }
+
+    if (result.first != xe::threading::WaitResult::kSuccess &&
+        result.first != xe::threading::WaitResult::kAbandoned) {
+      result = xe::threading::WaitMultiple(wait_handles, count, true,
+                                           alertable ? true : false,
+                                           timeout_ms);
+    }
+    switch (result.first) {
+      case xe::threading::WaitResult::kSuccess:
+        for (uint32_t i = 0; i < count; i++) {
+          objects[i]->WaitCallback();
+          // Use the largest increment among the signaled objects.
+          if (objects[i]->priority_increment() > boost_increment) {
+            boost_increment = objects[i]->priority_increment();
+          }
+        }
+        // Hardware KeWaitForMultipleObjects and NtWaitForMultipleObjectsEx
+        // return the completing object's index after a blocked WaitAll, but
+        // zero for immediate completion.
+        status = X_STATUS(result.second);
+        break;
+      case xe::threading::WaitResult::kUserCallback:
+        status = X_STATUS_USER_APC;
+        break;
+      case xe::threading::WaitResult::kTimeout:
+        xe::threading::MaybeYield();
+        status = X_STATUS_TIMEOUT;
+        break;
+      default:
+      case xe::threading::WaitResult::kAbandoned:
+      case xe::threading::WaitResult::kFailed:
+        status = X_STATUS_ABANDONED_WAIT_0;
+        break;
+    }
+  }
+
+  if (prof && count > 0) {
+    const uint64_t waited_ns =
+        uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                     std::chrono::steady_clock::now() - wait_start)
+                     .count());
+    // Attribute a multi-wait to its first object as a representative; the
+    // per-thread aggregate counts capture the blocking regardless.
+    ProfileObjectWait(objects[0], waited_ns, status == X_STATUS_TIMEOUT);
+  }
+
+  // Apply priority boost if the thread actually blocked (not on
+  // timeout/failure).
+  if (status != X_STATUS_TIMEOUT && status != X_STATUS_UNSUCCESSFUL &&
+      status != X_STATUS_ABANDONED_WAIT_0) {
+    auto current_thread = XThread::GetCurrentThread();
+    if (current_thread) {
+      current_thread->BoostOnWake(boost_increment);
+    }
+  }
+  return status;
+}
+
+uint8_t* XObject::CreateNative(uint32_t size) {
+  auto global_lock = xe::global_critical_region::AcquireDirect();
+
+  uint32_t total_size = size + sizeof(X_OBJECT_HEADER);
+
+  auto mem = memory()->SystemHeapAlloc(total_size);
+  if (!mem) {
+    // Out of memory!
+    return nullptr;
+  }
+
+  allocated_guest_object_ = true;
+  memory()->Zero(mem, total_size);
+  SetNativePointer(mem + sizeof(X_OBJECT_HEADER), true);
+
+  auto header = memory()->TranslateVirtual<X_OBJECT_HEADER*>(mem);
+
+  // The header points at the exported type, ExEventObjectType and the rest,
+  // as a title comparing them expects. A type with no export gets a blank one
+  // of its own, as some kernel method reads a member at 0x14.
+  auto& object_types =
+      kernel_state_->host_object_type_enum_to_guest_object_type_ptr_;
+  auto it = object_types.find(type_);
+  if (it != object_types.end()) {
+    header->object_type_ptr = it->second;
+  } else if (auto object_type =
+                 memory()->SystemHeapAlloc(sizeof(X_OBJECT_TYPE))) {
+    header->object_type_ptr = object_type;
+  }
+
+  // The handles opened so far, each holding one reference.
+  const auto handle_count = static_cast<int32_t>(handles_.size());
+  SetNativeCounts(handle_count, handle_count);
+
+  return memory()->TranslateVirtual(guest_object_ptr_);
+}
+
+void XObject::SetNativePointer(uint32_t native_ptr, bool uninitialized) {
+  auto global_lock = xe::global_critical_region::AcquireDirect();
+
+  // If hit: We've already setup the native ptr with CreateNative!
+  assert_zero(guest_object_ptr_);
+
+  auto header =
+      kernel_state_->memory()->TranslateVirtual<X_DISPATCH_HEADER*>(native_ptr);
+
+  // Memory uninitialized, so don't bother with the check.
+  if (!uninitialized) {
+    assert_true(!(header->wait_list.blink_ptr & 0x1));
+  }
+
+  BindDispatcher(native_ptr, header);
+}
+
+void XObject::BindDispatcher(uint32_t guest_ptr, X_DISPATCH_HEADER* header) {
+  guest_object_ptr_ = guest_ptr;
+  StashHandle(header, handle());
+}
+
+bool XObject::MatchesDispatcher(uint32_t guest_ptr, Type expected) const {
+  // Kernel allocations have a known host type even when the header type
+  // byte is unset. Guest-owned headers may be reused for a different type.
+  return guest_object_ptr_ == guest_ptr &&
+         (allocated_guest_object_ || expected == Type::Undefined ||
+          type_ == expected);
+}
+
+object_ref<XObject> XObject::GetNativeObject(KernelState* kernel_state,
+                                             void* native_ptr, int32_t as_type,
+                                             bool already_locked) {
+  assert_not_null(native_ptr);
+
+  // Unfortunately the XDK seems to inline some KeInitialize calls, meaning
+  // we never see it and just randomly start getting passed events/timers/etc.
+  // Luckily it seems like all other calls (Set/Reset/Wait/etc) are used and
+  // we don't have to worry about PPC code poking the struct. Because of that,
+  // we init on first use, store our handle in the struct, and dereference it
+  // each time.
+  // We identify this by setting wait_list.flink_ptr to a magic value. When set,
+  // wait_list.blink_ptr will hold a handle to our object.
+  if (!already_locked) {
+    global_critical_region::mutex().lock();
+  }
+
+  XObject* result = nullptr;
+
+  auto header = reinterpret_cast<X_DISPATCH_HEADER*>(native_ptr);
+  if (as_type == -1) {
+    as_type = header->type;
+  }
+
+  if (header->wait_list.flink_ptr == kXObjSignature) {
+    // Already initialized.
+    uint32_t handle = header->wait_list.blink_ptr;
+    result = kernel_state->object_table()
+                 ->LookupObject<XObject>(handle, true)
+                 .release();
+    // A copied header or a recycled handle must not resolve to an unrelated
+    // object, even if it has the same dispatcher type.
+    const uint32_t guest_ptr =
+        kernel_state->memory()->HostToGuestVirtual(native_ptr);
+    const Type expected = MapGuestTypeToHost(as_type);
+    if (!result || !result->MatchesDispatcher(guest_ptr, expected)) {
+      XELOGE(
+          "GetNativeObject: header {:08X} (type {}) holds stale handle {:08X} "
+          "({}); recreating",
+          guest_ptr, as_type, handle,
+          result ? fmt::format("now type {}", uint32_t(result->type()))
+                 : std::string("closed"));
+      if (result) {
+        result->Release();
+        result = nullptr;
+      }
+      // Events, mutants, semaphores and timers are rebuilt from the header below;
+      // other types cannot be, and stay unresolved as before.
+      if (expected == Type::Event || expected == Type::Mutant ||
+          expected == Type::Semaphore || expected == Type::Timer) {
+        header->wait_list.flink_ptr = 0;
+      }
+    }
+  }
+  if (!result && header->wait_list.flink_ptr != kXObjSignature) {
+    // First use, create new.
+    // https://www.nirsoft.net/kernel_struct/vista/KOBJECTS.html
+    XObject* object = nullptr;
+    switch (as_type) {
+      case 0:  // EventNotificationObject
+      case 1:  // EventSynchronizationObject
+      {
+        auto ev = new XEvent(kernel_state);
+        ev->InitializeNative(native_ptr, header);
+        object = ev;
+      } break;
+      case 2:  // MutantObject
+      {
+        auto mutant = new XMutant(kernel_state);
+        mutant->InitializeNative(native_ptr, header);
+        object = mutant;
+      } break;
+      case 5:  // SemaphoreObject
+      {
+        auto sem = new XSemaphore(kernel_state);
+        auto success = sem->InitializeNative(native_ptr, header);
+        // Can't report failure to the guest at late initialization:
+        assert_true(success);
+        object = sem;
+      } break;
+      case 8:  // TimerNotificationObject
+      case 9:  // TimerSynchronizationObject
+      {
+        auto timer = new XTimer(kernel_state);
+        timer->InitializeNative(native_ptr, header);
+        object = timer;
+      } break;
+      case 3:   // ProcessObject
+      case 4:   // QueueObject
+      case 6:   // ThreadObject
+      case 7:   // GateObject
+      case 18:  // ApcObject
+      case 19:  // DpcObject
+      case 20:  // DeviceQueueObject
+      case 21:  // EventPairObject
+      case 22:  // InterruptObject
+      case 23:  // ProfileObject
+      case 24:  // ThreadedDpcObject
+      default:
+        assert_always();
+        result = nullptr;
+    }
+    // Bind both directions. ObOpenObjectByPointer needs the body address
+    // to read its object type, and ObReferenceObjectByHandle must return that
+    // same address. The guest still owns the allocation.
+    if (object && !object->guest_object()) {
+      object->BindDispatcher(
+          kernel_state->memory()->HostToGuestVirtual(native_ptr), header);
+    }
+    result = object;
+  }
+
+  if (!already_locked) {
+    global_critical_region::mutex().unlock();
+  }
+  return object_ref<XObject>(result);
+}
+
+}  // namespace kernel
+}  // namespace xe

@@ -1,0 +1,17 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User guide
+    url: https://github.com/YanxReal/XenNative/blob/main/docs/user_guide.md
+    about: Installing, adding games, the dashboard, controllers and data folders.
+  - name: Troubleshooting
+    url: https://github.com/YanxReal/XenNative/blob/main/docs/troubleshooting.md
+    about: Games that do not start, graphics problems and what to include in a report.
+  - name: Testing guide
+    url: https://github.com/YanxReal/XenNative/blob/main/docs/testing.md
+    about: How to test Stable and Development builds, collect diagnostics and report results.
+  - name: Compatibility list
+    url: https://github.com/YanxReal/XenNative/blob/main/docs/compatibility.md
+    about: Check whether a game is known to work before opening an issue.
+  - name: Contributors and credits
+    url: https://github.com/YanxReal/XenNative/blob/main/CONTRIBUTORS.md
+    about: How contributors and testers are credited and how to ask to be listed.

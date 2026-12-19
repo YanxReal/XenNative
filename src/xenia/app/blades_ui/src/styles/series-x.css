@@ -1,0 +1,1929 @@
+/* ==========================================================================
+   Xbox Series X|S-inspired visual layer for the new dashboard.
+
+   Loaded after x1.css, so it only restyles the existing x1-* components. The
+   layout, routes, focus graph and native bridge stay where they are: this is
+   a quieter, more cinematic surface, not a second shell.
+   ========================================================================== */
+
+:root {
+  --x1-bg: #0a0a0a;
+  --x1-bg-deep: #050505;
+  --x1-surface: #1a1a1a;
+  --x1-surface-raised: #242424;
+  --x1-surface-glass: rgb(18 18 18 / 0.74);
+  --x1-border: rgb(255 255 255 / 0.08);
+  --x1-border-strong: rgb(255 255 255 / 0.18);
+  --x1-text: #f7f7f7;
+  --x1-text-2: #b4b4b4;
+  --x1-text-3: #a3a3a3;
+  --x1-green: #107c10;
+  --x1-green-bright: #52b043;
+  --x1-focus: #ffffff;
+  --x1-focus-glow: rgb(255 255 255 / 0.18);
+  --x1-selection: rgb(255 255 255 / 0.10);
+  --x1-danger: #e81123;
+  --x1-radius: 14px;
+  --x1-radius-lg: 22px;
+  --x1-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* --- Surface and type ---------------------------------------------------- */
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: transparent;
+}
+
+/* Floating Guide over a running game: the dashboard chrome disappears and
+   the paused game shows through the transparent web view. */
+.x1-root[data-guide="on"][data-playing="on"] {
+  background: transparent;
+}
+
+.x1-root[data-guide="on"][data-playing="on"] .x1-backdrop,
+.x1-root[data-guide="on"][data-playing="on"] .x1-scrim,
+.x1-root[data-guide="on"][data-playing="on"] .x1-grain,
+.x1-root[data-guide="on"][data-playing="on"] .x1-shell,
+.x1-root[data-guide="on"][data-playing="on"] .x1-pad-legend {
+  display: none;
+}
+
+.x1-root {
+  /* The two fixed bars, as layout facts rather than magic numbers: the page
+     and the Guide reserve exactly this much room, and the window can't be
+     made smaller than the fixed chrome needs. */
+  --x1-topbar-height: 72px;
+  --x1-legend-clear: 72px;
+  background: var(--x1-bg-deep);
+  font-family:
+    "Segoe UI Variable Display",
+    "Segoe UI Variable",
+    "Segoe UI",
+    "SF Pro Display",
+    -apple-system,
+    BlinkMacSystemFont,
+    "Helvetica Neue",
+    sans-serif;
+  font-feature-settings: "kern" 1, "liga" 1;
+}
+
+/* The page backdrop stays a wash, but a quieter one: the hero carries the
+   game art now. */
+.x1-backdrop {
+  filter: blur(110px) saturate(1.15) brightness(0.32);
+  opacity: 0.58;
+  transform: scale(1.08);
+}
+
+.x1-scrim {
+  background:
+    linear-gradient(180deg, rgb(0 0 0 / 0.70) 0%, transparent 22%),
+    linear-gradient(0deg, rgb(5 5 5 / 0.96) 0%, rgb(5 5 5 / 0.52) 28%, transparent 62%),
+    radial-gradient(120% 100% at 50% 0%, transparent 38%, rgb(0 0 0 / 0.38) 100%);
+}
+
+.x1-grain {
+  opacity: 0.12;
+}
+
+/* --- Top bar ------------------------------------------------------------- */
+
+.x1-topbar {
+  min-height: 72px;
+  gap: clamp(10px, 1.8vw, 28px);
+  padding: 12px clamp(22px, 4.2vw, 64px);
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.72), rgb(0 0 0 / 0.16) 72%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.x1-user {
+  gap: 10px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  transition: background 140ms var(--x1-ease);
+}
+
+.x1-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #2e2e2e, #111);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  font-size: 15px;
+}
+
+.x1-user-name {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+}
+
+.x1-user-score {
+  margin-top: 1px;
+  color: var(--x1-text-3);
+  font-size: 10.5px;
+}
+
+.x1-nav {
+  gap: 2px;
+}
+
+.x1-nav-item {
+  min-height: 38px;
+  padding: 0 15px;
+  border-radius: 999px;
+  color: var(--x1-text-3);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  transition:
+    color 150ms var(--x1-ease),
+    background 150ms var(--x1-ease),
+    transform 150ms var(--x1-ease);
+}
+
+.x1-nav-item:hover {
+  color: var(--x1-text);
+  background: rgb(255 255 255 / 0.07);
+}
+
+.x1-nav-item[data-active="true"] {
+  color: var(--x1-text);
+  background: rgb(255 255 255 / 0.12);
+}
+
+.x1-nav-item[data-active="true"]::after {
+  display: none;
+}
+
+.x1-nav-item:active {
+  transform: scale(0.97);
+}
+
+.x1-topstatus {
+  gap: 4px;
+}
+
+.x1-status {
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  color: var(--x1-text-3);
+  font-size: 12px;
+}
+
+.x1-status:hover {
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.07);
+  color: var(--x1-text);
+}
+
+.x1-status .x1-key {
+  min-width: 18px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.08);
+  color: var(--x1-text-3);
+  font-size: 9px;
+}
+
+.x1-clock {
+  min-width: 52px;
+  color: var(--x1-text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* --- Page rhythm --------------------------------------------------------- */
+
+.x1-scroll {
+  padding:
+    calc(var(--x1-topbar-height) + 32px)
+    clamp(26px, 5vw, 84px)
+    calc(var(--x1-legend-clear) + 6px);
+}
+
+.x1-page {
+  max-width: 1520px;
+}
+
+/* Every scroll container keeps a focused control clear of its own edge and,
+   for the page, of the fixed top bar and pad legend. The shell also corrects
+   this in JS; these values make native scrollIntoView stop in the same place. */
+.x1-scroll {
+  scroll-padding:
+    calc(var(--x1-topbar-height) + 24px)
+    0
+    calc(var(--x1-legend-clear) + 12px);
+}
+
+/* Dialogs can carry long content (the gamer-picture picker lists every
+   downloaded collection). Keep the dialog inside the window and scroll the
+   body instead of pushing its grid and buttons off-screen. */
+.x1-modal {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.x1-picture-tabs {
+  max-height: 120px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.x1-picture-collection {
+  margin-bottom: 12px;
+}
+
+.x1-picture-collection select {
+  width: 100%;
+}
+
+.x1-settings-list,
+.x1-guide-rail,
+.x1-guide-body,
+.x1-license,
+.x1-picture-grid {
+  scroll-padding-block: 12px;
+}
+
+/* A nested list reaching its end must not hand the rest of the gesture to
+   the page: the focused row would slide away underneath the bars. */
+.x1-scroll,
+.x1-settings-list,
+.x1-guide-rail,
+.x1-guide-body,
+.x1-license,
+.x1-picture-tabs,
+.x1-picture-grid,
+.x1-row,
+.x1-game-tabs {
+  overscroll-behavior: contain;
+}
+
+.x1-row {
+  scroll-padding-inline: 10px;
+}
+
+.x1-segmented {
+  scroll-padding-inline: 8px;
+}
+
+/* The settings list is sticky under the top bar; derive its height from the
+   same measurements so it never ends underneath the pad legend. */
+.x1-settings-list {
+  top: calc(var(--x1-topbar-height) + 16px);
+  max-height: calc(100dvh - var(--x1-topbar-height) - 118px);
+}
+
+@media (max-width: 900px) {
+  .x1-root {
+    --x1-topbar-height: 66px;
+  }
+
+  .x1-topbar {
+    min-height: 66px;
+    padding: 8px 16px;
+  }
+}
+
+.x1-eyebrow {
+  margin-bottom: 8px;
+  color: var(--x1-text-3);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+
+.x1-page-title {
+  font-size: clamp(34px, 3.5vw, 54px);
+  font-weight: 300;
+  letter-spacing: -0.025em;
+  line-height: 1.02;
+}
+
+.x1-page-sub {
+  margin-top: 12px;
+  max-width: 66ch;
+  color: var(--x1-text-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.x1-section {
+  margin-top: clamp(30px, 3.2vw, 50px);
+}
+
+.x1-section-head {
+  margin-bottom: 16px;
+}
+
+.x1-section-title {
+  font-size: clamp(19px, 1.6vw, 23px);
+  font-weight: 400;
+  letter-spacing: -0.012em;
+}
+
+.x1-section-link {
+  padding: 4px 0;
+  color: var(--x1-text-3);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition: color 140ms var(--x1-ease);
+}
+
+.x1-section-link:hover {
+  color: #fff;
+}
+
+/* --- Hero ---------------------------------------------------------------- */
+
+.x1-hero-row {
+  margin-top: clamp(24px, 2.6vw, 38px);
+}
+
+.x1-hero {
+  min-height: clamp(300px, 28vw, 430px);
+  border: 1px solid rgb(255 255 255 / 0.10);
+  border-radius: var(--x1-radius-lg);
+  background: #111;
+  box-shadow:
+    0 36px 100px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.04);
+}
+
+.x1-hero-art {
+  inset: -4%;
+  background-position: center;
+  background-size: cover;
+  filter: blur(22px) saturate(1.35) brightness(0.48);
+  transform: scale(1.16);
+  opacity: 0.95;
+}
+
+.x1-hero-shade {
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.78) 0%, rgb(0 0 0 / 0.34) 48%, transparent 74%),
+    linear-gradient(0deg, rgb(0 0 0 / 0.88) 0%, rgb(0 0 0 / 0.18) 46%, transparent 72%),
+    linear-gradient(180deg, rgb(0 0 0 / 0.30), transparent 26%);
+}
+
+.x1-hero-content {
+  gap: clamp(20px, 2.6vw, 34px);
+  padding: clamp(28px, 3.4vw, 52px);
+}
+
+.x1-hero-icon {
+  width: clamp(88px, 8.4vw, 118px);
+  height: clamp(88px, 8.4vw, 118px);
+  border-radius: 20px;
+  border-color: rgb(255 255 255 / 0.14);
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.10), rgb(0 0 0 / 0.42));
+  box-shadow: 0 20px 46px rgb(0 0 0 / 0.5);
+}
+
+.x1-hero-text {
+  max-width: 44ch;
+}
+
+.x1-badge-row {
+  margin-bottom: 12px;
+}
+
+.x1-badge {
+  min-height: 22px;
+  padding: 0 8px;
+  border-color: rgb(255 255 255 / 0.13);
+  background: rgb(0 0 0 / 0.34);
+  color: rgb(255 255 255 / 0.68);
+  font-size: 9.5px;
+  letter-spacing: 0.09em;
+}
+
+.x1-badge--live {
+  border-color: rgb(82 176 67 / 0.42);
+  background: rgb(16 124 16 / 0.20);
+  color: #d6f5cf;
+}
+
+.x1-hero-title {
+  font-size: clamp(34px, 5vw, 74px);
+  font-weight: 300;
+  letter-spacing: -0.035em;
+  line-height: 0.98;
+}
+
+.x1-hero-meta {
+  margin-top: 14px;
+  gap: 5px 16px;
+  color: rgb(255 255 255 / 0.66);
+  font-size: 12.5px;
+}
+
+.x1-hero-actions {
+  gap: 10px;
+  margin-top: 22px;
+}
+
+/* --- Home: full-bleed game art, Series X home layout --------------------- */
+
+.x1-root[data-route="home"] .x1-backdrop {
+  filter: blur(38px) saturate(1.4) brightness(0.52);
+  opacity: 0.84;
+  mask-image: linear-gradient(180deg, #000 0%, #000 44%, transparent 78%);
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 44%, transparent 78%);
+}
+
+.x1-root[data-route="home"] .x1-scroll {
+  padding-top: 72px;
+}
+
+.x1-page[data-route="home"] .x1-hero-row {
+  margin-top: 0;
+}
+
+.x1-page[data-route="home"] .x1-hero {
+  min-height: clamp(320px, 42vh, 440px);
+  color: #fff;
+  margin-inline: calc(-1 * clamp(26px, 5vw, 84px));
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.x1-page[data-route="home"] .x1-hero-art {
+  display: none;
+}
+
+.x1-page[data-route="home"] .x1-hero-shade {
+  background:
+    linear-gradient(180deg, rgb(0 0 0 / 0.42) 0%, transparent 26%),
+    linear-gradient(90deg, rgb(0 0 0 / 0.60) 0%, rgb(0 0 0 / 0.18) 46%, transparent 68%),
+    linear-gradient(0deg, rgb(5 5 5 / 0.98) 0%, rgb(5 5 5 / 0.45) 28%, transparent 68%);
+}
+
+.x1-page[data-route="home"] .x1-hero-content {
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: clamp(24px, 4vw, 64px);
+  padding: 80px clamp(72px, 7vw, 120px) clamp(28px, 3vw, 44px);
+}
+
+.x1-page[data-route="home"] .x1-hero-icon {
+  order: 2;
+  width: clamp(170px, 18vw, 250px);
+  height: clamp(170px, 18vw, 250px);
+  border-radius: 24px;
+  background: linear-gradient(145deg, rgb(255 255 255 / 0.08), rgb(0 0 0 / 0.3));
+  box-shadow:
+    0 30px 80px rgb(0 0 0 / 0.55),
+    0 0 80px rgb(82 176 67 / 0.14),
+    inset 0 1px 0 rgb(255 255 255 / 0.12);
+}
+
+.x1-page[data-route="home"] .x1-hero-text {
+  order: 1;
+  max-width: 56ch;
+}
+
+.x1-page[data-route="home"] .x1-hero-title {
+  color: #fff;
+  background: linear-gradient(180deg, #ffffff 0%, #d6d6d6 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  font-size: clamp(38px, 5.6vw, 82px);
+}
+
+.x1-page[data-route="home"] .x1-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.26), transparent);
+  pointer-events: none;
+}
+
+/* The hero is always dark game art, in both themes. Its controls must not
+   inherit the light page's dark-on-light button colours. */
+.x1-page[data-route="home"] .x1-hero .x1-btn {
+  border-color: rgb(255 255 255 / 0.22);
+  background: rgb(15 15 15 / 0.52);
+  color: #fff;
+  backdrop-filter: blur(14px);
+}
+
+.x1-page[data-route="home"] .x1-hero .x1-btn:hover {
+  border-color: rgb(255 255 255 / 0.34);
+  background: rgb(255 255 255 / 0.18);
+}
+
+.x1-page[data-route="home"] .x1-hero .x1-btn--primary {
+  border-color: transparent;
+  background: #f4f4f4;
+  color: #080808;
+}
+
+.x1-page[data-route="home"] .x1-hero .x1-btn--primary:hover {
+  background: #ffffff;
+}
+
+.x1-home-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--x1-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.x1-home-section-title::before {
+  content: "";
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--x1-green-bright), transparent);
+}
+
+@media (max-width: 1000px) {
+  .x1-page[data-route="home"] .x1-hero-icon {
+    width: 128px;
+    height: 128px;
+  }
+
+  .x1-page[data-route="home"] .x1-hero-content {
+    padding-inline: 48px;
+  }
+}
+
+@media (max-width: 760px) {
+  .x1-page[data-route="home"] .x1-hero {
+    margin-inline: -18px;
+  }
+
+  .x1-page[data-route="home"] .x1-hero-content {
+    padding: 86px 18px 24px;
+  }
+
+  .x1-page[data-route="home"] .x1-hero-icon {
+    display: none;
+  }
+}
+
+/* --- Buttons ------------------------------------------------------------- */
+
+.x1-btn {
+  min-height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.08);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.005em;
+  transition:
+    background 150ms var(--x1-ease),
+    border-color 150ms var(--x1-ease),
+    transform 150ms var(--x1-ease);
+}
+
+.x1-btn:hover {
+  background: rgb(255 255 255 / 0.14);
+  border-color: rgb(255 255 255 / 0.26);
+}
+
+.x1-btn:active {
+  transform: scale(0.98);
+}
+
+.x1-btn--primary {
+  background: #f4f4f4;
+  color: #080808;
+}
+
+.x1-btn--primary:hover {
+  background: #ffffff;
+}
+
+.x1-btn--green {
+  background: var(--x1-green);
+}
+
+.x1-btn--green:hover {
+  background: #149114;
+}
+
+.x1-btn--ghost {
+  color: var(--x1-text-2);
+}
+
+.x1-btn--ghost:hover {
+  color: var(--x1-text);
+}
+
+/* --- Game rows and tiles -------------------------------------------------- */
+
+.x1-row {
+  gap: clamp(12px, 1.4vw, 20px);
+  /* The tile ring paints 2px + a 6px glow outside the art. Two pixels of
+     side padding clipped that ring on the first/last tile; the negative
+     margin keeps the row's content aligned with the section heading. */
+  padding: 10px 10px 18px;
+  margin-inline: -10px;
+}
+
+.x1-tile {
+  width: clamp(122px, 9.8vw, 148px);
+  gap: 9px;
+}
+
+.x1-tile-art {
+  border-radius: 14px;
+  border-color: rgb(255 255 255 / 0.10);
+  background:
+    radial-gradient(100% 100% at 30% 8%, rgb(255 255 255 / 0.10), transparent 58%),
+    linear-gradient(150deg, #242424, #121212);
+  transition:
+    transform 180ms var(--x1-ease),
+    border-color 180ms var(--x1-ease),
+    box-shadow 180ms var(--x1-ease);
+}
+
+.x1-tile-art img {
+  width: 76%;
+  height: 76%;
+  filter: drop-shadow(0 8px 18px rgb(0 0 0 / 0.55));
+}
+
+.x1-tile:hover .x1-tile-art {
+  transform: translateY(-3px) scale(1.02);
+  border-color: rgb(255 255 255 / 0.28);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.5);
+}
+
+.x1-tile:active .x1-tile-art {
+  transform: scale(0.99);
+}
+
+.x1-tile:focus .x1-tile-art,
+.x1-tile:focus-visible .x1-tile-art {
+  transform: scale(1.045);
+  border-color: var(--x1-focus);
+  box-shadow:
+    0 0 0 2px var(--x1-focus),
+    0 0 0 6px var(--x1-focus-glow),
+    0 22px 54px rgb(0 0 0 / 0.35);
+}
+
+/* The ring belongs to the art, not to the button's text. */
+.x1-tile.x1-focusable:focus,
+.x1-tile.x1-focusable:focus-visible {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.x1-tile-name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.28;
+}
+
+.x1-tile-meta {
+  margin-top: -3px;
+  color: var(--x1-text-3);
+  font-size: 10.5px;
+}
+
+.x1-flag {
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.68);
+  font-size: 9.5px;
+}
+
+/* --- Empty state --------------------------------------------------------- */
+
+.x1-empty {
+  min-height: 160px;
+  border-color: rgb(255 255 255 / 0.12);
+  border-radius: var(--x1-radius-lg);
+  background: rgb(255 255 255 / 0.015);
+}
+
+.x1-empty strong {
+  font-size: 17px;
+  font-weight: 400;
+}
+
+/* --- Settings hub: one quiet list, not a wall of cards -------------------- */
+
+.x1-settings-grid {
+  display: flex;
+  max-width: 980px;
+  flex-direction: column;
+  gap: 0;
+  margin-top: 30px;
+  overflow: hidden;
+  padding: 6px;
+  border: 1px solid var(--x1-border);
+  border-radius: var(--x1-radius-lg);
+  background: rgb(255 255 255 / 0.02);
+}
+
+.x1-setting-card {
+  position: relative;
+  display: grid;
+  width: 100%;
+  min-height: 66px;
+  grid-template-columns: 26px minmax(0, 1fr) 18px;
+  grid-template-rows: auto auto;
+  column-gap: 16px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 13px 20px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  transition: background 140ms var(--x1-ease);
+}
+
+.x1-setting-card::after {
+  content: "";
+  position: absolute;
+  right: 20px;
+  bottom: 0;
+  left: 20px;
+  height: 1px;
+  background: var(--x1-border);
+}
+
+.x1-setting-card:last-child::after {
+  display: none;
+}
+
+.x1-setting-card:focus::after,
+.x1-setting-card:focus-visible::after {
+  opacity: 0;
+}
+
+.x1-setting-card:hover {
+  background: rgb(255 255 255 / 0.055);
+}
+
+.x1-setting-card > svg {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  width: 22px;
+  height: 22px;
+  color: var(--x1-text-2);
+}
+
+.x1-setting-card b {
+  grid-column: 2;
+  grid-row: 1;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+}
+
+.x1-setting-card small {
+  grid-column: 2;
+  grid-row: 2;
+  overflow: hidden;
+  color: var(--x1-text-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-setting-card .x1-chev {
+  position: static;
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  color: var(--x1-text-3);
+}
+
+.x1-setting-card:focus,
+.x1-setting-card:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.075);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+/* --- Settings category --------------------------------------------------- */
+
+.x1-settings-detail {
+  grid-template-columns: minmax(240px, 310px) minmax(0, 1fr);
+  gap: clamp(20px, 2.6vw, 34px);
+  margin-top: 24px;
+}
+
+.x1-settings-list {
+  top: 84px;
+  padding: 6px 0 18px;
+}
+
+.x1-settings-section {
+  margin: 16px 12px 7px;
+  color: var(--x1-text-3);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+}
+
+.x1-settings-row {
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  transition: background 140ms var(--x1-ease);
+}
+
+.x1-settings-row:hover {
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.055);
+}
+
+.x1-settings-row[data-active="true"] {
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.09);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+}
+
+.x1-settings-row[aria-disabled="true"] {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.x1-settings-row[aria-disabled="true"]:hover {
+  background: transparent;
+}
+
+.x1-settings-row-label {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.x1-settings-value {
+  color: var(--x1-text-3);
+  font-size: 11.5px;
+}
+
+.x1-settings-pane {
+  min-height: 500px;
+  padding: clamp(22px, 2.4vw, 34px);
+  border-color: rgb(255 255 255 / 0.085);
+  border-radius: var(--x1-radius-lg);
+  background: rgb(18 18 18 / 0.72);
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.28);
+  backdrop-filter: blur(26px) saturate(1.1);
+}
+
+.x1-settings-pane-head {
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom-color: rgb(255 255 255 / 0.08);
+}
+
+.x1-settings-pane-head h2 {
+  font-size: clamp(26px, 2.3vw, 36px);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+
+.x1-settings-copy {
+  max-width: 70ch;
+  color: var(--x1-text-2);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.x1-settings-copy button:focus,
+.x1-settings-copy [role="slider"]:focus,
+.x1-settings-copy input:focus,
+.x1-settings-copy select:focus,
+.x1-settings-copy textarea:focus {
+  outline: none;
+  border-color: var(--x1-focus);
+  box-shadow: 0 0 0 2px var(--x1-focus);
+}
+
+/* --- Settings controls --------------------------------------------------- */
+
+.x1-segmented {
+  display: inline-flex;
+  max-width: 100%;
+  flex-wrap: nowrap;
+  gap: 2px;
+  overflow-x: auto;
+  padding: 3px;
+  border: 1px solid var(--x1-border);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.045);
+  scrollbar-width: none;
+}
+
+.x1-segmented::-webkit-scrollbar {
+  display: none;
+}
+
+.x1-segment-button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--x1-text-3);
+  font-size: 12px;
+  white-space: nowrap;
+  transition:
+    color 140ms var(--x1-ease),
+    background 140ms var(--x1-ease);
+}
+
+.x1-segment-button:hover {
+  background: rgb(255 255 255 / 0.07);
+  color: var(--x1-text);
+}
+
+.x1-segment-button[data-selected="true"] {
+  border-color: transparent;
+  background: #f4f4f4;
+  color: #080808;
+}
+
+.x1-recommended {
+  background: rgb(255 255 255 / 0.14);
+  color: var(--x1-text-2);
+}
+
+/* The selected segment pill inverts between themes; the badge must too. */
+.x1-segment-button[data-selected="true"] .x1-recommended {
+  background: rgb(255 255 255 / 0.22);
+  color: #ffffff;
+}
+
+:root[data-theme="dark"] .x1-segment-button[data-selected="true"] .x1-recommended,
+:root:not([data-theme="light"]) .x1-segment-button[data-selected="true"] .x1-recommended {
+  background: rgb(0 0 0 / 0.16);
+  color: #0b5c0b;
+}
+
+.x1-select select {
+  min-height: 42px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.055);
+  font-size: 12.5px;
+}
+
+.x1-select select:hover {
+  border-color: var(--x1-border-strong);
+}
+
+.x1-slider input[type="range"] {
+  accent-color: var(--x1-focus);
+}
+
+.x1-slider-value {
+  color: var(--x1-text-2);
+  font-size: 12px;
+}
+
+/* --- Guide --------------------------------------------------------------- */
+
+.x1-guide {
+  background: rgb(0 0 0 / 0.42);
+}
+
+.x1-guide-panel {
+  width: min(640px, 45vw);
+  grid-template-columns: 88px minmax(0, 1fr);
+  border-right-color: rgb(255 255 255 / 0.08);
+  border-radius: 0 22px 22px 0;
+  background: rgb(16 16 16 / 0.82);
+  box-shadow: 40px 0 110px rgb(0 0 0 / 0.62);
+  backdrop-filter: blur(30px) saturate(1.15);
+}
+
+.x1-guide-rail {
+  gap: 3px;
+  padding: 24px 9px 18px;
+  border-right-color: rgb(255 255 255 / 0.07);
+  background: rgb(0 0 0 / 0.28);
+}
+
+.x1-guide-tab {
+  min-height: 62px;
+  gap: 6px;
+  border-radius: 12px;
+  color: var(--x1-text-3);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  transition:
+    color 140ms var(--x1-ease),
+    background 140ms var(--x1-ease);
+}
+
+.x1-guide-tab:hover {
+  color: var(--x1-text);
+  background: rgb(255 255 255 / 0.055);
+}
+
+.x1-guide-tab[data-active="true"] {
+  background: rgb(255 255 255 / 0.10);
+  color: var(--x1-text);
+}
+
+.x1-guide-tab[data-active="true"]::before {
+  left: -9px;
+  width: 3px;
+  background: var(--x1-text);
+}
+
+.x1-guide-head {
+  padding: 28px 28px 18px;
+}
+
+.x1-guide-head h2 {
+  font-size: clamp(26px, 2.2vw, 34px);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+
+.x1-guide-head p {
+  margin-top: 6px;
+  color: var(--x1-text-3);
+  font-size: 12.5px;
+}
+
+.x1-guide-body {
+  padding: 0 28px 28px;
+}
+
+.x1-guide-section {
+  margin-top: 22px;
+}
+
+.x1-guide-section h3 {
+  margin: 0 0 8px;
+  color: var(--x1-text-3);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.x1-action {
+  min-height: 58px;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+
+.x1-action:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+
+.x1-action-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.07);
+}
+
+.x1-action-text b {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.x1-action-text small {
+  color: var(--x1-text-3);
+  font-size: 11.5px;
+}
+
+/* --- Dialogs and toast --------------------------------------------------- */
+
+.x1-modal-layer {
+  background: rgb(0 0 0 / 0.68);
+  backdrop-filter: blur(14px);
+}
+
+.x1-modal {
+  width: min(460px, 100%);
+  padding: 30px;
+  border-color: rgb(255 255 255 / 0.14);
+  border-radius: var(--x1-radius-lg);
+  background: rgb(22 22 22 / 0.96);
+  box-shadow: 0 40px 120px rgb(0 0 0 / 0.7);
+}
+
+.x1-modal h2 {
+  font-size: 26px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+
+.x1-modal p {
+  color: var(--x1-text-2);
+  font-size: 13.5px;
+}
+
+.x1-modal-actions {
+  gap: 8px;
+}
+
+.x1-toast {
+  border-color: rgb(255 255 255 / 0.14);
+  background: rgb(20 20 20 / 0.92);
+  backdrop-filter: blur(22px);
+}
+
+/* --- Focus, hover and scrolling ------------------------------------------ */
+
+.x1-focusable {
+  /* The scroll containers carry the real top-bar/legend clearance in their
+     scroll-padding; this is just room for the focus glow. 116px on every
+     side made short nested lists over-scroll and stop early. */
+  scroll-margin: 12px;
+}
+
+.x1-focusable:focus,
+.x1-focusable:focus-visible {
+  outline: none;
+  border-color: var(--x1-focus);
+  box-shadow:
+    0 0 0 2px var(--x1-focus),
+    0 0 0 6px var(--x1-focus-glow);
+}
+
+.x1-user.x1-focusable:focus,
+.x1-user.x1-focusable:focus-visible,
+.x1-status.x1-focusable:focus,
+.x1-status.x1-focusable:focus-visible,
+.x1-guide-close.x1-focusable:focus,
+.x1-guide-close.x1-focusable:focus-visible {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--x1-focus),
+    0 0 0 5px var(--x1-focus-glow);
+}
+
+.x1-action.x1-focusable:focus,
+.x1-action.x1-focusable:focus-visible,
+.x1-setting-card.x1-focusable:focus,
+.x1-setting-card.x1-focusable:focus-visible,
+.x1-guide-tab.x1-focusable:focus,
+.x1-guide-tab.x1-focusable:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.075);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+.x1-nav-item.x1-focusable:focus,
+.x1-nav-item.x1-focusable:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background: #fff;
+  color: #080808;
+  box-shadow: none;
+}
+
+.x1-settings-row.x1-focusable:focus,
+.x1-settings-row.x1-focusable:focus-visible {
+  outline: none;
+  border-color: transparent;
+  background: rgb(255 255 255 / 0.10);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+.x1-segment-button.x1-focusable:focus,
+.x1-segment-button.x1-focusable:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+/* --- Light theme --------------------------------------------------------- */
+
+:root[data-theme="light"] {
+  --x1-bg: #f3f3f3;
+  --x1-bg-deep: #eaeaea;
+  --x1-surface: #ffffff;
+  --x1-surface-raised: #f7f7f7;
+  --x1-surface-glass: rgb(255 255 255 / 0.78);
+  --x1-border: rgb(0 0 0 / 0.09);
+  --x1-border-strong: rgb(0 0 0 / 0.18);
+  --x1-text: #101010;
+  --x1-text-2: #2b2b2b;
+  --x1-text-3: #4a4a4a;
+  --x1-focus: #101010;
+  --x1-focus-glow: rgb(0 0 0 / 0.14);
+  --x1-selection: rgb(0 0 0 / 0.06);
+}
+
+/* Home's hero stays dark game art in both themes, so its controls keep the
+   light focus rim in the light theme instead of the page's dark ink. */
+:root[data-theme="light"] .x1-page[data-route="home"] .x1-hero {
+  --x1-focus: #ffffff;
+  --x1-focus-glow: rgb(255 255 255 / 0.18);
+}
+
+:root[data-theme="light"] .x1-settings-grid,
+:root[data-theme="light"] .x1-settings-pane,
+:root[data-theme="light"] .x1-guide-panel,
+:root[data-theme="light"] .x1-modal {
+  background: rgb(255 255 255 / 0.82);
+}
+
+:root[data-theme="light"] .x1-tile-art {
+  background:
+    radial-gradient(100% 100% at 30% 8%, rgb(255 255 255 / 0.8), transparent 58%),
+    linear-gradient(150deg, #ededed, #d7d7d7);
+}
+
+:root[data-theme="light"] .x1-segment-button[data-selected="true"] {
+  background: #101010;
+  color: #fff;
+}
+
+/* Light theme: selection and focus must be dark on white surfaces. */
+:root[data-theme="light"] .x1-setting-card:hover {
+  background: rgb(0 0 0 / 0.045);
+}
+
+:root[data-theme="light"] .x1-setting-card:focus,
+:root[data-theme="light"] .x1-setting-card:focus-visible {
+  background: rgb(0 0 0 / 0.06);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+:root[data-theme="light"] .x1-setting-card::after {
+  background: rgb(0 0 0 / 0.08);
+}
+
+:root[data-theme="light"] .x1-settings-row:hover {
+  background: rgb(0 0 0 / 0.045);
+}
+
+:root[data-theme="light"] .x1-settings-row[data-active="true"] {
+  background: rgb(0 0 0 / 0.06);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.28);
+}
+
+:root[data-theme="light"] .x1-settings-row.x1-focusable:focus,
+:root[data-theme="light"] .x1-settings-row.x1-focusable:focus-visible {
+  background: rgb(0 0 0 / 0.06);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+:root[data-theme="light"] .x1-action:hover {
+  background: rgb(0 0 0 / 0.045);
+}
+
+:root[data-theme="light"] .x1-action.x1-focusable:focus,
+:root[data-theme="light"] .x1-action.x1-focusable:focus-visible,
+:root[data-theme="light"] .x1-guide-tab.x1-focusable:focus,
+:root[data-theme="light"] .x1-guide-tab.x1-focusable:focus-visible {
+  background: rgb(0 0 0 / 0.06);
+  color: var(--x1-text);
+  box-shadow: inset 0 0 0 2px var(--x1-focus);
+}
+
+:root[data-theme="light"] .x1-guide-tab[data-active="true"] {
+  color: var(--x1-text);
+}
+
+:root[data-theme="light"] .x1-guide-tab[data-active="true"]::before {
+  background: #101010;
+}
+
+:root[data-theme="light"] .x1-settings-list {
+  padding: 8px;
+  border: 1px solid var(--x1-border);
+  border-radius: var(--x1-radius-lg);
+  background: rgb(255 255 255 / 0.58);
+}
+
+:root[data-theme="light"] .x1-action[data-destructive="true"] b {
+  color: #b00020;
+}
+
+:root[data-theme="light"] .x1-btn--danger {
+  border-color: rgb(176 0 32 / 0.35);
+  background: rgb(176 0 32 / 0.06);
+  color: #b00020;
+}
+
+/* Readable secondary text on white: values, metadata and legends. */
+:root[data-theme="light"] .x1-settings-value,
+:root[data-theme="light"] .x1-setting-card small,
+:root[data-theme="light"] .x1-tile-meta,
+:root[data-theme="light"] .x1-controller-card small,
+:root[data-theme="light"] .x1-controller-rumble,
+:root[data-theme="light"] .x1-profile-stats,
+:root[data-theme="light"] .x1-count,
+:root[data-theme="light"] .x1-action-text small,
+:root[data-theme="light"] .x1-guide-head p,
+:root[data-theme="light"] .x1-pad-legend,
+:root[data-theme="light"] .x1-page-sub,
+:root[data-theme="light"] .x1-settings-copy {
+  color: var(--x1-text-2);
+}
+
+:root[data-theme="light"] .x1-controller-badge {
+  background: rgb(16 124 16 / 0.12);
+  color: #0b5c0b;
+}
+
+:root[data-theme="light"] .x1-badge--live {
+  border-color: rgb(16 124 16 / 0.35);
+  background: rgb(16 124 16 / 0.12);
+  color: #0b5c0b;
+}
+
+:root[data-theme="light"] .x1-flag--live {
+  background: #107c10;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .x1-pad-legend {
+  color: var(--x1-text-2);
+}
+
+/* Clean light chrome: only Home keeps the full game-art backdrop. */
+:root[data-theme="light"] .x1-backdrop {
+  filter: blur(160px) saturate(0.45) brightness(1.9);
+  opacity: 0.14;
+}
+
+:root[data-theme="light"] .x1-root[data-route="home"] .x1-backdrop {
+  filter: blur(38px) saturate(1.3) brightness(0.52);
+  opacity: 0.86;
+}
+
+:root[data-theme="light"] .x1-section-link {
+  color: var(--x1-text-2);
+}
+
+:root[data-theme="light"] .x1-section-link:hover {
+  color: var(--x1-text);
+}
+
+:root[data-theme="light"] .x1-picture-tab[data-active="true"] {
+  border-color: var(--x1-focus);
+  background: rgb(0 0 0 / 0.06);
+  color: var(--x1-text);
+}
+
+:root[data-theme="light"] .x1-picture[data-selected="true"] {
+  border-color: var(--x1-focus);
+}
+
+:root[data-theme="light"] .x1-nav-item[data-active="true"] {
+  color: #101010;
+  background: rgb(0 0 0 / 0.07);
+}
+
+:root[data-theme="light"] .x1-nav-item.x1-focusable:focus,
+:root[data-theme="light"] .x1-nav-item.x1-focusable:focus-visible {
+  background: #101010;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .x1-segment button[data-active="true"] {
+  background: #101010;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .x1-tile:hover .x1-tile-art {
+  border-color: rgb(0 0 0 / 0.22);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.16);
+}
+
+:root[data-theme="light"] .x1-setting-card .x1-chev,
+:root[data-theme="light"] .x1-settings-row .x1-chev,
+:root[data-theme="light"] .x1-action .x1-chev {
+  color: var(--x1-text-3);
+}
+
+:root[data-theme="light"] .x1-setting-card .x1-chev svg,
+:root[data-theme="light"] .x1-settings-row .x1-chev svg,
+:root[data-theme="light"] .x1-action .x1-chev svg {
+  color: inherit;
+}
+
+/* The pad legend sits bottom-right, clear of the left-hand content. */
+.x1-pad-legend {
+  right: 24px;
+  left: auto;
+}
+
+@media (max-width: 900px) {
+  .x1-pad-legend {
+    right: 12px;
+    left: 12px;
+  }
+}
+
+@media (max-height: 680px) {
+  .x1-page-title {
+    font-size: clamp(30px, 3.2vw, 46px);
+  }
+
+  .x1-guide-head {
+    padding-top: 20px;
+    padding-bottom: 12px;
+  }
+
+  .x1-guide-tab {
+    min-height: 56px;
+  }
+
+  .x1-settings-pane {
+    min-height: 0;
+  }
+}
+
+/* --- Narrow windows ------------------------------------------------------ */
+
+@media (max-width: 1100px) {
+  .x1-user-text,
+  .x1-status span:not(.x1-key) {
+    display: none;
+  }
+
+  .x1-topbar {
+    gap: 10px;
+  }
+}
+
+@media (max-width: 760px) {
+  .x1-nav-item span {
+    display: none;
+  }
+
+  .x1-nav-item {
+    padding: 0 12px;
+  }
+
+  .x1-scroll {
+    padding:
+      calc(var(--x1-topbar-height) + 26px)
+      18px
+      calc(var(--x1-legend-clear) + 4px);
+  }
+
+  .x1-hero-content {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .x1-hero-icon {
+    width: 72px;
+    height: 72px;
+  }
+
+  .x1-settings-grid {
+    border-radius: var(--x1-radius);
+  }
+
+  .x1-setting-card {
+    padding: 12px 14px;
+    column-gap: 12px;
+  }
+}
+
+/* --- Reduced motion ------------------------------------------------------ */
+
+@media (prefers-reduced-motion: reduce) {
+  .x1-root *,
+  .x1-root *::before,
+  .x1-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+
+/* The red B glyph needs 4.5:1 with its white letter. */
+.x1-pad-glyph--b {
+  background: #b52b33;
+}
+
+/* Keep the pad glyph centred in every inline/flex context, including the
+   small A marker at the right of a settings row. */
+.x1-pad-glyph {
+  flex: 0 0 auto;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+.x1-settings-row .x1-chev,
+.x1-setting-card .x1-chev,
+.x1-action .x1-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.x1-settings-row .x1-chev .x1-pad-glyph,
+.x1-setting-card .x1-chev .x1-pad-glyph {
+  align-self: center;
+  margin: 0;
+}
+
+/* The glyph boxes are centred but their ink sits off-centre in this font
+   stack: A/B/Up ~1px high, LB/RB ~2.2px high, the d-pad ~2.3px low.
+   Transform nudges the ink without moving the 17-22px capsule. */
+.x1-pad-glyph--a,
+.x1-pad-glyph--b,
+.x1-pad-glyph--up {
+  transform: translateY(0.5px);
+}
+
+.x1-pad-glyph--lb,
+.x1-pad-glyph--rb {
+  transform: translateY(1px);
+}
+
+.x1-pad-glyph--dpad {
+  transform: translateY(-1px);
+}
+
+/* --- Per-game settings --------------------------------------------------- */
+
+.x1-game-cell {
+  position: relative;
+  min-width: 0;
+}
+
+.x1-game-settings {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 50%;
+  background: rgb(12 12 12 / 0.72);
+  color: #fff;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 140ms var(--x1-ease), transform 140ms var(--x1-ease);
+  backdrop-filter: blur(10px);
+}
+
+.x1-game-cell:hover .x1-game-settings,
+.x1-game-cell:focus-within .x1-game-settings,
+.x1-game-settings:focus {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.x1-game-settings:focus {
+  outline: none;
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--x1-focus),
+    0 0 0 6px var(--x1-focus-glow);
+}
+
+.x1-game-row-cell {
+  position: relative;
+}
+
+.x1-game-row-cell .x1-library-row {
+  padding-right: 52px;
+}
+
+.x1-game-row-cell .x1-chev {
+  margin-right: 34px;
+}
+
+.x1-game-settings--row {
+  top: 50%;
+  right: 12px;
+  transform: translateY(calc(-50% - 3px));
+}
+
+.x1-game-row-cell:hover .x1-game-settings--row,
+.x1-game-row-cell:focus-within .x1-game-settings--row,
+.x1-game-settings--row:focus {
+  transform: translateY(-50%);
+}
+
+.x1-game-settings-note {
+  margin: 18px 0 0;
+  padding: 12px 16px;
+  border: 1px solid var(--x1-border);
+  border-radius: 12px;
+  background: var(--x1-surface-glass);
+  color: var(--x1-text-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:root[data-theme="light"] .x1-game-settings {
+  border-color: rgb(0 0 0 / 0.2);
+  background: rgb(255 255 255 / 0.9);
+  color: #111;
+}
+
+/* --- Per-game settings, card layout -------------------------------------- */
+
+.x1-game-settings-hero {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 22px;
+}
+
+.x1-game-settings-cover {
+  display: grid;
+  width: 76px;
+  height: 76px;
+  flex: 0 0 auto;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--x1-border-strong);
+  border-radius: 18px;
+  background:
+    radial-gradient(100% 100% at 30% 8%, rgb(255 255 255 / 0.1), transparent 58%),
+    linear-gradient(150deg, #242424, #121212);
+}
+
+.x1-game-settings-cover img {
+  width: 76%;
+  height: 76%;
+  object-fit: contain;
+  filter: drop-shadow(0 8px 18px rgb(0 0 0 / 0.55));
+}
+
+.x1-game-settings-hero .x1-page-title {
+  margin-top: 2px;
+}
+
+.x1-game-settings-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.x1-game-search {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.x1-game-tabs {
+  display: flex;
+  gap: 5px;
+  overflow-x: auto;
+  margin-top: 20px;
+  padding: 2px 2px 8px;
+  scrollbar-width: none;
+  scroll-padding-inline: 10px;
+}
+
+.x1-game-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.x1-game-tab {
+  display: inline-flex;
+  min-height: 38px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px;
+  border: 1px solid var(--x1-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--x1-text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms var(--x1-ease), color 140ms var(--x1-ease), border-color 140ms var(--x1-ease);
+}
+
+.x1-game-tab:hover {
+  border-color: var(--x1-border-strong);
+  background: rgb(255 255 255 / 0.05);
+  color: var(--x1-text);
+}
+
+.x1-game-tab[data-active="true"] {
+  border-color: transparent;
+  background: #f4f4f4;
+  color: #080808;
+}
+
+.x1-game-tab-count {
+  display: inline-grid;
+  min-width: 17px;
+  height: 17px;
+  place-items: center;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.16);
+  color: inherit;
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.x1-game-tab[data-active="true"] .x1-game-tab-count {
+  background: rgb(0 0 0 / 0.14);
+}
+
+.x1-game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.x1-game-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: 14px 15px 15px;
+  border: 1px solid var(--x1-border);
+  border-radius: 15px;
+  background: rgb(18 18 18 / 0.62);
+  transition: border-color 140ms var(--x1-ease), background 140ms var(--x1-ease);
+}
+
+.x1-game-card[data-overridden="true"] {
+  border-color: rgb(82 176 67 / 0.42);
+  background:
+    linear-gradient(180deg, rgb(82 176 67 / 0.07), transparent 46%),
+    rgb(18 18 18 / 0.7);
+}
+
+.x1-game-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.x1-game-card-copy {
+  min-width: 0;
+}
+
+.x1-game-card-group {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--x1-text-3);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.x1-game-card-copy h3 {
+  overflow: hidden;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-game-card-copy p {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 4px 0 0;
+  color: var(--x1-text-3);
+  font-size: 10.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.x1-game-card-copy p.x1-game-card-note {
+  display: block;
+  margin-top: 5px;
+  color: var(--x1-text-2);
+  font-size: 10px;
+  font-weight: 600;
+  -webkit-line-clamp: unset;
+}
+
+.x1-game-scope {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--x1-border);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.16);
+}
+
+.x1-game-scope-button {
+  min-height: 25px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--x1-text-3);
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.x1-game-scope-button:hover {
+  color: var(--x1-text);
+}
+
+.x1-game-scope-button[data-active="true"] {
+  background: #f4f4f4;
+  color: #080808;
+}
+
+.x1-game-scope-button:focus {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--x1-focus),
+    0 0 0 5px var(--x1-focus-glow);
+}
+
+.x1-game-card-body {
+  margin-top: 13px;
+}
+
+.x1-game-card-global {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  color: var(--x1-text-3);
+  font-size: 11px;
+}
+
+.x1-game-card-global b {
+  overflow: hidden;
+  color: var(--x1-text);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.x1-game-card .x1-segmented {
+  max-width: 100%;
+}
+
+:root[data-theme="light"] .x1-game-card {
+  border-color: rgb(0 0 0 / 0.1);
+  background: rgb(255 255 255 / 0.68);
+}
+
+:root[data-theme="light"] .x1-game-card[data-overridden="true"] {
+  border-color: rgb(16 124 16 / 0.36);
+  background:
+    linear-gradient(180deg, rgb(16 124 16 / 0.06), transparent 46%),
+    rgb(255 255 255 / 0.78);
+}
+
+:root[data-theme="light"] .x1-game-scope {
+  background: rgb(0 0 0 / 0.04);
+}
+
+:root[data-theme="light"] .x1-game-tab[data-active="true"],
+:root[data-theme="light"] .x1-game-scope-button[data-active="true"] {
+  background: #101010;
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .x1-game-tab-count {
+  background: rgb(0 0 0 / 0.08);
+}
+
+:root[data-theme="light"] .x1-game-tab[data-active="true"] .x1-game-tab-count {
+  background: rgb(255 255 255 / 0.18);
+}
+
+:root[data-theme="light"] .x1-game-card-copy p,
+:root[data-theme="light"] .x1-game-card-global {
+  color: var(--x1-text-2);
+}

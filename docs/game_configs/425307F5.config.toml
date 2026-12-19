@@ -1,0 +1,15 @@
+# XenNative built-in per-title config: Wolfenstein: The New Order (425307F5).
+# Same idTech 5 engine as Rage (425307EC). The title culls meshes on occlusion
+# query results; with the default fast queries whole geometry in the opening
+# airplane and levels flashes in and out (GitHub issue #33). Strict queries wait
+# for the real GPU result and stop the disappearing/reappearing geometry.
+# Its virtual-texture page tables also need point-sampled fetches snapped to
+# texel centers so MegaTexture pages do not show seams (texture_point_snap is
+# off by default since it breaks other titles, Canary b709f6655).
+# Some options below are shared with other backends and have no effect on
+# Metal: readback_resolve = "fast" is kept for shared-config compatibility,
+# while Metal's virtual-texture feedback uses demand-driven publication.
+[GPU]
+occlusion_query = "strict"
+texture_point_snap = true
+readback_resolve = "fast"

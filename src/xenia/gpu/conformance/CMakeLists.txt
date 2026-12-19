@@ -1,0 +1,450 @@
+# Metal GPU conformance ladder — Level 0 (CPU format/address oracles).
+#
+# Deliberately a LEAN executable: it compiles only the pure-math oracle sources
+# (xenos.cc + header-only addressers) plus the Catch2 harness, and does NOT link
+# the monolithic xenia-gpu lib. Linking xenia-gpu drags in the whole emulator
+# (command_processor -> kernel -> xam UI -> ImGui), which both bloats the binary
+# and bit-rots (missing links). Keeping this target minimal is what lets a
+# format/address contract violation fail in milliseconds, isolated — the point
+# of the ladder. Higher levels (Metal kernels, synthetic PM4) get their own
+# targets that may add the Metal frameworks, but Level 0 stays device-free.
+#
+# On arm64 there is no shrunk __PAGEZERO, so this binary runs in restricted
+# environments (agent/CI) unlike the full app.
+
+# Every *_test.cc here is a device-free Level 0 case. New L0 suites are picked
+# up by this glob (re-run CMake after adding one). Current L0 sources include
+# the EDRAM address/format oracles, the Stage 19 system-constant checks, PP1,
+# and metal_guest_range_conformance_test.cc (the cross-writer memory-authority
+# normalized-range contract: wrap/overflow, end-of-memory clamping, overlap
+# classification, and range-set operations -- header-only, no device).
+file(GLOB _conformance_sources "${CMAKE_CURRENT_SOURCE_DIR}/*_test.cc")
+
+if(NOT _conformance_sources)
+  return()
+endif()
+
+add_executable(xenia-gpu-conformance
+  ${_conformance_sources}
+  # Shared-memory foundation closure (platform-neutral): the REAL Memory +
+  # SharedMemory validity logic for the device-free L0 logic tests; the
+  # APPLE block below adds the MetalSharedMemory device surface on top.
+  ${PROJECT_SOURCE_DIR}/src/xenia/memory.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/cpu/mmio_handler.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/shared_memory.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/gpu_flags.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/trace_writer.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/xenos.cc
+  # Shared viewport normalization used by the Stage 19 system-constant tests.
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/draw_util.cc
+  # draw_util.cc's non-header closure (platform-neutral, pure math): the
+  # RB_COLOR_INFO/RB_BLENDCONTROL::rt_register_indices tables (registers.cc,
+  # only includes registers.h) and ui::FloatToD3D11Fixed16p8 (graphics_util.cc,
+  # only includes graphics_util.h + <cmath>). Release stripped these dead, but
+  # Checked/Debug reference them -- keep the L0 closure complete on all configs.
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/registers.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/ui/graphics_util.cc
+  # PP1 (device-free): the REAL shared PrimitiveProcessor normalization logic +
+  # the REAL production MetalPrimitiveProcessor subclass (pure C++, no device)
+  # + the register file it reads. metal_primitive_processor_pp1_test.cc
+  # instantiates MetalPrimitiveProcessor directly.
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/primitive_processor.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_primitive_processor.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/register_file.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/shader_interpreter.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/ucode.cc
+  # EDRAM tile/sample addressing oracle (mirror of edram.xesli). Pure math +
+  # fmt/base/stb — no command_processor, so it stays in the lean target.
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/trace_analysis_decode.cc
+  # PM4 packet decoding oracle for the EVENT_WRITE_CFL fence-write rule
+  # (self-contained: header + xenos.h only, no command processor links).
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/packet_disassembler.cc
+  # Host tessellation: the REAL HostTessellator over the vendored D3D11
+  # reference tessellator, device-free.
+  ${PROJECT_SOURCE_DIR}/src/xenia/gpu/host_tessellator.cc
+  ${CMAKE_CURRENT_SOURCE_DIR}/stb_image_write_impl.cc
+  ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+  ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+)
+
+target_compile_definitions(xenia-gpu-conformance PRIVATE
+  "XE_TEST_SUITE_NAME=\"xenia-gpu-conformance\""
+)
+target_include_directories(xenia-gpu-conformance PRIVATE
+  ${PROJECT_SOURCE_DIR}/tools/build
+  ${PROJECT_SOURCE_DIR}/tools/build/src
+  ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+)
+target_include_directories(xenia-gpu-conformance PRIVATE
+  ${CMAKE_BINARY_DIR})  # version.h (trace_writer)
+target_link_libraries(xenia-gpu-conformance PRIVATE d3d11-tessellator fmt xenia-base snappy)
+
+# Level 1: Metal compute kernels checked against the L0 CPU oracles. Compiled
+# only on Apple (needs a Metal device); on other platforms the executable is
+# L0-only. Kept in the SAME binary so one run covers both rungs.
+if(APPLE)
+  # Texture-load shader infrastructure (L1): generated metallib bytecode ->
+  # library -> entry_xe -> pipeline -> isolated dispatch, checked against the
+  # production CPU layout helpers. Needs the generated bytecode/metal headers.
+  xe_shader_rules_metal(xenia-gpu-conformance
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/shaders)
+  target_sources(xenia-gpu-conformance PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_transfer_tail_verification_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_scaled_edram_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_gamma_blend_device_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_depth_plane_binding_device_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_gamma_ramp_apply_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_pwl_gamma_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_present_convert_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_present_swizzle_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_geometry_stage_identity_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_load_shader_dispatch_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_lazy_publication_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_buffer_backed_texture_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_direct_texture_load_test.mm
+    # L1 acceptance oracle for integer texture scaling: proves a point-sampled
+    # RGBA8Unorm fetch scaled by the published multiplier truncates back to the
+    # guest's integer index. This is the one link the L0 packing cases and the
+    # live publication probe cannot cover.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_integer_fetch_index_test.mm
+    # End-to-end stale-cache rejection for the shader fetch ABI revision: needs
+    # the real MetalPipelineStorage (already linked just above for the durable
+    # cache tests), not just its identity struct.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_fetch_abi_cache_identity_test.cc
+    # 6.1-G0: the direct mip-chain/packed-tail test drives its per-level
+    # dispatch plan from the production guest-layout helpers (no re-implemented
+    # tiled/packing math). GetGuestTextureLayout/GetPackedMipOffset live in
+    # texture_util.cc; FormatInfo (its only dependency) in
+    # texture_info_formats.cc. Both are lean (pure math + the format table).
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/texture_util.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/texture_info_formats.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_edram_msl.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_pipeline_storage.mm
+    # DXIL artifact store. Device-free, but it lives in a .mm
+    # because it shares the pipeline storage's atomic-publish helper; its test
+    # is a globbed *_test.cc.
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_dxil_store.mm
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_load_shader_pipelines.mm
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_upload_arena.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_kernel_conformance_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_primitive_restart_test.mm
+    # Typed null-slot mechanism (L1): declares the three MSC exposure shapes
+    # (texture2d_array/texture3d/texturecube_array) as typed argument-buffer
+    # fields and drives the null-resource handle through them on the device.
+    # Device + MSL only -- no backend closure, so it adds no link dependency.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_typed_null_slot_test.mm
+    # ZPD visibility mechanism (L1): drives the REAL MetalZPDVisibilityPool
+    # through a real render pass, so the backend's counting semantics, its
+    # depth-pass meaning, and Metal's once-per-pass offset rule are pinned on
+    # the device. The pool's only non-header dependency is Metal itself.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_zpd_visibility_test.mm
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_zpd_visibility_pool.mm
+    # Shared-memory coherence surface (L1): links the REAL Memory +
+    # SharedMemory + MetalSharedMemory (no replicas). This pulls a small,
+    # deliberate closure — memory + mmio + shared-memory validity + the gpu
+    # cvar definitions + trace writer (referenced by MetalSharedMemory) —
+    # kept minimal so the target stays a fast isolated contract check.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_shared_memory_coherence_test.mm
+    # Zero-copy shared-memory initialization: the device-backed
+    # INITIALIZATION probe (accepted aliasing, forced fallback, and the
+    # hostile-input rejection classes) over the same real Memory +
+    # MetalSharedMemory closure as the coherence surface above. The pure
+    # contract is L0 and lives in metal_zero_copy_contract_test.cc, picked up
+    # by the glob.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_zero_copy_initialization_test.mm
+    # Zero-copy alias-aware uploads and memexport
+    # convergence, run on both backings over the same real Memory +
+    # MetalSharedMemory + the real typed convergence seam. Same closure as the
+    # initialization probe plus the trace writer (already linked), which the
+    # upload arm opens to compare the two backings' trace output byte for byte.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_zero_copy_convergence_test.mm
+    # Zero-copy in-flight CPU rewrite instrumentation: the real
+    # RequestConsumedRange enrollment seam and the real
+    # physical-invalidation thunk, over the same real Memory +
+    # MetalSharedMemory closure. The model itself is L0 and lives in
+    # metal_zero_copy_overlap_test.cc, picked up by the glob.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_zero_copy_overlap_device_test.mm
+    # Zero-copy device probes. The gap they close is an
+    # INTERSECTION, not a first use of the GPU: the coherence suite above does
+    # encode real GPU work against the real shared buffer (a compute-kernel read
+    # and a blit write), but only on the MIRROR backing and only in those two
+    # shapes; the three zero-copy suites above run BOTH backings but encode no
+    # GPU commands at all, standing in for the export store and the shader read
+    # with a memcpy through the buffer's `contents`. Neither half can say what
+    # the GPU does with an ALIASED allocation. This suite is the intersection --
+    # both backings AND real GPU work -- and it is also the first to exercise a
+    # vertex stage, a buffer-backed texture, and a real guest fault through the
+    # installed access-violation handler against an alias. Same real Memory +
+    # MetalSharedMemory closure as the arms above.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_zero_copy_device_probe_test.mm
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_shared_memory.mm
+    # Cross-writer memory-authority: alias / cache-invalidation tests.
+    # Executes the REAL legacy MetalTextureCache (multi-key alias, base+mip
+    # InvalidateRange scan, retirement/reclaim) and the REAL generic TextureCache
+    # base-class watch machinery (MakeUpToDateAndWatch/WatchCallback) that the
+    # shared cache inherits. texture_cache.cc is kept in this APPLE block (not
+    # common) so no non-Apple link hazard exists -- these are Metal-only tests.
+    # metal_texture_cache.mm's non-header deps (texture_util.cc,
+    # texture_info_formats.cc, metal_load_shader_pipelines.mm,
+    # metal_upload_arena.mm, trace_writer.cc) are already in this target; its
+    # other includes are header-only (metal_exact_cover_predicate.h,
+    # metal_resolved_fetch_service.h, metal_texture_load_eligibility.h,
+    # texture_address.h). The local Metal Shader Converter runtime implementation
+    # is compiled below, avoiding an external libmetalirconverter dylib link.
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/texture_cache.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_texture_cache.mm
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/ir_runtime_impl.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_cache_invalidation_alias_test.mm
+    # Positive byte gate for the mip-range key: same harness shape as the alias
+    # test (real MetalTextureCache over real physical memory).
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_texture_key_mip_bytes_test.mm
+    # Cache-clear release: reuses
+    # the same real MetalTextureCache + view-heap closure as the alias test.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_cache_clear_release_test.mm
+    # Depth bridge against the resolved-target registry (a snapshot smaller
+    # than the fetch, with other resolves in the fetch's extent): same closure.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_depth_composite_bridge_test.mm
+    # Mipper-route lifecycle: constructs the REAL MetalSharedTextureCache
+    # (shared TextureCache subclass) over the real MetalSharedMemory + the real
+    # legacy cache as slot authority, and drives it through its production
+    # entry points. Its whole include closure -- texture_cache.cc,
+    # metal_texture_cache.mm, metal_shared_memory.mm, metal_load_shader_pipelines.mm,
+    # texture_util.cc, trace_writer.cc, memory.cc, register_file.cc -- is
+    # already in this target, so the subclass source is the only addition.
+    ${PROJECT_SOURCE_DIR}/src/xenia/gpu/metal/metal_shared_texture_cache.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_shared_texture_cache_lifecycle_test.mm
+    # MetalProvider::SelectedDevice (metal_pipeline_storage.mm) and
+    # GuestRamWatchOverlaps (metal_lazy_publication.h) are defined in units
+    # this target does not link; the stubs keep the closure lean.
+    ${CMAKE_CURRENT_SOURCE_DIR}/conformance_link_stubs.mm)
+  # Metal Shader Converter declarations used by ir_runtime_impl.mm and
+  # metal_texture_cache.mm's bindless view-heap writes.
+  target_include_directories(xenia-gpu-conformance PRIVATE
+    ${PROJECT_SOURCE_DIR}/third_party/metal-shader-converter/include
+    ${PROJECT_SOURCE_DIR}/third_party/metal-shader-converter/include/metal_irconverter_runtime)
+  target_link_libraries(xenia-gpu-conformance PRIVATE
+    "-framework Metal" "-framework Foundation" xxhash)
+
+  # Shader-ABI translation gate: like the PP3 target below, this needs the
+  # monolithic GPU closure (DxbcShaderTranslator and the ucode front end), so it
+  # is a SEPARATE executable rather than being linked into the lean L0 binary.
+  # It needs no device and no Metal frameworks — it inspects emitted DXBC.
+  add_executable(xenia-gpu-integer-scale-translation-conformance
+    ${CMAKE_CURRENT_SOURCE_DIR}/integer_scale_translation_case.cc
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-integer-scale-translation-conformance
+    PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-integer-scale-translation-conformance\""
+  )
+  target_include_directories(xenia-gpu-integer-scale-translation-conformance
+    PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-integer-scale-translation-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-integer-scale-translation-conformance
+    PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-integer-scale-translation-conformance)
+
+  # Vertex-fetch bounds masking: the
+  # emitted-DXBC structural gate, same shape as the integer-scale target.
+  add_executable(xenia-gpu-vertex-fetch-bounds-conformance
+    ${CMAKE_CURRENT_SOURCE_DIR}/vertex_fetch_bounds_translation_case.cc
+    ${CMAKE_CURRENT_SOURCE_DIR}/alu_scalar_swizzle_census_case.cc
+    # domain_as_vertex emission.
+    ${CMAKE_CURRENT_SOURCE_DIR}/domain_as_vertex_translation_case.cc
+    # Two-component tfetch1D coordinates.
+    ${CMAKE_CURRENT_SOURCE_DIR}/tfetch1d_two_component_translation_case.cc
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-vertex-fetch-bounds-conformance
+    PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-vertex-fetch-bounds-conformance\""
+  )
+  target_include_directories(xenia-gpu-vertex-fetch-bounds-conformance
+    PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-vertex-fetch-bounds-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-vertex-fetch-bounds-conformance
+    PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-vertex-fetch-bounds-conformance)
+
+  # float24 depth-mode probe. Needs
+  # the monolithic GPU closure (DxbcShaderTranslator + the dxilconv/MSC back
+  # half), so it follows the integer-scale target's shape rather than joining
+  # the lean L0 binary. Device required only for the [float24][device] case.
+  add_executable(xenia-gpu-metal-float24-conformance
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_float24_translation_probe_test.mm
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-metal-float24-conformance PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-metal-float24-conformance\""
+  )
+  target_include_directories(xenia-gpu-metal-float24-conformance PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-metal-float24-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-metal-float24-conformance
+    PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-metal-float24-conformance)
+
+  # Tessellation device suite (host route). Same closure shape as the float24
+  # target above (DxbcShaderTranslator + dxilconv + MetalShaderConverter +
+  # MetalPipelineCache
+  # from xenia-gpu-metal-backend). Device required.
+  add_executable(xenia-gpu-metal-tessellation-conformance
+    # Render family: all six mode/domain cells expanded with the production
+    # host tessellation helpers and rendered through the production plain
+    # pipeline under domain_as_vertex, with pixel readback; factor-value arms
+    # (line fill mode) incl. the live Viva Pinata [2,1] min>max clamp pin;
+    # two-draws-one-submission factor isolation; depth-only/no-PS render;
+    # memexport route-predicate input.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_tessellation_render_conformance_test.mm
+    # The L1/L2
+    # poison-then-prove family for memexport producers that ALSO rasterize
+    # (plain vertex+fragment and geometry-emulated object+mesh+fragment).
+    # Identical closure to the render family above — the production
+    # DxbcShaderTranslator -> dxilconv -> MetalShaderConverter chain, the
+    # production MetalPipelineCache geometry pipeline, and the production
+    # BuildMetalTopLevelArgumentBuffer — so it lives here rather than in the
+    # lean L0 binary. (The PURE gate/routing matrix is L0 and lives in
+    # metal_memexport_raster_route_test.cc, picked up by the L0 glob.)
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_memexport_raster_render_test.mm
+    # Halo 3 light-volume PS (FC3CCF4CD1C76640) on-device probe: the REAL
+    # pixel microcode + captured draw-991 constants under a controlled VS and
+    # synthetic textures, matching the live-inert 16-tap PCF block observed on
+    # Halo 3.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_halo3_light_shadow_probe_test.mm
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_vertex_fetch_bounds_device_test.mm
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-metal-tessellation-conformance PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-metal-tessellation-conformance\""
+  )
+  target_include_directories(xenia-gpu-metal-tessellation-conformance PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-metal-tessellation-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-metal-tessellation-conformance
+    PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-metal-tessellation-conformance)
+  set_target_properties(xenia-gpu-metal-tessellation-conformance PROPERTIES
+    FOLDER "tests")
+
+  # The DXIL-cache determinism kill-gate. Same closure reason as the targets
+  # above — it drives the
+  # production DxbcShaderTranslator -> DxbcToDxilConverter chain, so it needs
+  # the monolithic GPU closure the lean L0 binary avoids. Its own executable
+  # rather than a guest in the tessellation suite because the caching stages
+  # caching stages add cases here, and a kill-gate that is expensive to run in
+  # isolation stops being run. No device is required: dxilconv is a CPU
+  # library and the storage identity computes with a null device.
+  #
+  # NOTE the .mm extension is load-bearing: *_test.cc in this directory is
+  # globbed into the lean device-free target above, which deliberately does not
+  # link libdxilconv.
+  add_executable(xenia-gpu-metal-shader-cache-conformance
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_dxil_determinism_test.mm
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-metal-shader-cache-conformance PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-metal-shader-cache-conformance\""
+  )
+  target_include_directories(xenia-gpu-metal-shader-cache-conformance PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-metal-shader-cache-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-metal-shader-cache-conformance PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-metal-shader-cache-conformance)
+  set_target_properties(xenia-gpu-metal-shader-cache-conformance PROPERTIES
+    FOLDER "tests")
+
+  # The full guest VS chain is deliberately a separate executable.
+  # Pulling MetalPipelineCache (and therefore the monolithic GPU/backend
+  # closure) into the lean general conformance binary would defeat its fast L0
+  # isolation. This target translates a minimal guest vertex shader through
+  # DXBC -> DXIL -> MSC and executes the closing-index remap on the device.
+  add_executable(xenia-gpu-metal-line-loop-conformance
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_line_loop_shader_remap_test.mm
+    # Same executable, same reason: this drives the production DXBC ->
+    # DXBC-to-DXIL -> MetalShaderConverter -> geometry-emulation pipeline chain,
+    # so it needs the monolithic GPU closure that the lean L0 binary avoids.
+    ${CMAKE_CURRENT_SOURCE_DIR}/metal_geometry_clip_plane_discriminator_test.mm
+    ${PROJECT_SOURCE_DIR}/tools/build/src/test_suite_main.cc
+    ${PROJECT_SOURCE_DIR}/src/xenia/base/console_app_main_posix.cc
+  )
+  target_compile_definitions(xenia-gpu-metal-line-loop-conformance PRIVATE
+    "XE_TEST_SUITE_NAME=\"xenia-gpu-metal-line-loop-conformance\""
+  )
+  target_include_directories(xenia-gpu-metal-line-loop-conformance PRIVATE
+    ${PROJECT_SOURCE_DIR}/tools/build
+    ${PROJECT_SOURCE_DIR}/tools/build/src
+    ${PROJECT_SOURCE_DIR}/tools/build/third_party/catch/include
+  )
+  target_link_libraries(xenia-gpu-metal-line-loop-conformance PRIVATE
+    xenia-apu xenia-apu-nop xenia-base xenia-core xenia-cpu
+    xenia-gpu xenia-gpu-metal xenia-gpu-metal-backend
+    xenia-hid xenia-hid-nop xenia-kernel xenia-patcher
+    xenia-ui xenia-ui-metal xenia-vfs
+    aes_128 capstone fmt imgui libavcodec libavutil mspack snappy xxhash
+    "-framework Metal" "-framework Foundation"
+  )
+  target_link_libraries(xenia-gpu-metal-line-loop-conformance PRIVATE xenia-cpu-backend-a64)
+  xe_target_defaults(xenia-gpu-metal-line-loop-conformance)
+  set_target_properties(xenia-gpu-metal-line-loop-conformance PROPERTIES
+    FOLDER "tests")
+endif()
+
+xe_target_defaults(xenia-gpu-conformance)
+set_target_properties(xenia-gpu-conformance PROPERTIES FOLDER "tests")

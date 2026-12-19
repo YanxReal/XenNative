@@ -1,0 +1,86 @@
+name: Bug report
+description: Report a problem with XenNative.
+labels: bug
+body:
+  - id: intro
+    type: markdown
+    attributes:
+      value: |
+        Please give the issue a short title that says what goes wrong, for example
+        "Halo 3: black screen after the intro video".
+
+        The [troubleshooting guide](docs/troubleshooting.md)
+        covers the common problems. Don't ask for help finding games.
+  - id: game
+    type: input
+    attributes:
+      label: Game
+      description: The game's name, and its title ID if you know it.
+  - id: problem
+    type: textarea
+    attributes:
+      label: What goes wrong
+    validations:
+      required: true
+  - id: expected
+    type: textarea
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - id: mac
+    type: input
+    attributes:
+      label: Mac and macOS version
+      description: For example "MacBook Air M4, macOS 26.1".
+    validations:
+      required: true
+  - id: version
+    type: input
+    attributes:
+      label: XenNative version and build
+      description: From Settings → About XenNative.
+    validations:
+      required: true
+  - id: channel
+    type: dropdown
+    attributes:
+      label: Update channel
+      options:
+        - Stable
+        - Development
+    validations:
+      required: true
+  - id: worked_before
+    type: dropdown
+    attributes:
+      label: Did it work before?
+      options:
+        - "Yes, in an earlier version"
+        - "No, first time trying"
+        - Not sure
+  - id: renderer
+    type: dropdown
+    attributes:
+      label: Renderer
+      description: XenNative renders through Metal.
+      options:
+        - Metal
+    validations:
+      required: true
+  - id: logfile
+    type: textarea
+    attributes:
+      label: Log file
+      description: Attach `~/XenNative/logs/xenia.log` from the run that went wrong. In XenNative, open System → About for a shortcut to the folder.
+  - id: extra
+    type: textarea
+    attributes:
+      label: Anything else
+      description: Screenshots, a GPU trace (F4) for graphics problems, or a crash report.
+  - id: credit
+    type: checkboxes
+    attributes:
+      label: Credit
+      options:
+        - label: Credit my GitHub handle in CONTRIBUTORS.md

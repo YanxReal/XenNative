@@ -1,0 +1,94 @@
+/**
+ ******************************************************************************
+ * Xenia : Xbox 360 Emulator Research Project                                 *
+ ******************************************************************************
+ * Copyright 2020 Ben Vanik. All rights reserved.                             *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#ifndef XENIA_VFS_DEVICES_DISC_IMAGE_DEVICE_H_
+#define XENIA_VFS_DEVICES_DISC_IMAGE_DEVICE_H_
+
+#include <memory>
+#include <string>
+
+#include "xenia/base/filesystem.h"
+#include "xenia/base/mapped_memory.h"
+#include "xenia/vfs/device.h"
+
+namespace xe {
+namespace vfs {
+
+class DiscImageEntry;
+
+constexpr fourcc_t kXSFSignature = make_fourcc(0x58, 0x53, 0x46, 0x1A);
+
+class DiscImageDevice : public Device {
+ public:
+  DiscImageDevice(const std::string_view mount_path,
+                  const std::filesystem::path& host_path);
+  ~DiscImageDevice() override;
+
+  bool Initialize() override;
+  void Dump(StringBuffer* string_buffer) override;
+  Entry* ResolvePath(const std::string_view path) override;
+
+  const std::string& name() const override { return name_; }
+  uint32_t attributes() const override { return 0; }
+  uint32_t component_name_max_length() const override { return 255; }
+
+  uint32_t total_allocation_units() const override {
+    return uint32_t(mmap_->size() / sectors_per_allocation_unit() /
+                    bytes_per_sector());
+  }
+  uint32_t available_allocation_units() const override { return 0; }
+  uint32_t sectors_per_allocation_unit() const override { return 1; }
+  uint32_t bytes_per_sector() const override { return 0x200; }
+
+  // Copies image bytes for a guest read through file reads, not the mapping:
+  // on a network volume a page-in of the mapping can fail, and a fault on a
+  // guest thread is a guest crash (GTA IV stopped at boot on the M4 Pro),
+  // while a failed read is retried. False if the read keeps failing.
+  bool ReadImage(size_t offset, void* buffer, size_t length);
+
+ private:
+  enum class Error {
+    kSuccess = 0,
+    kErrorOutOfMemory = -1,
+    kErrorReadError = -10,
+    kErrorFileMismatch = -30,
+    kErrorDamagedFile = -31,
+  };
+
+  std::string name_;
+  std::filesystem::path host_path_;
+  std::unique_ptr<Entry> root_entry_;
+  std::unique_ptr<MappedMemory> mmap_;
+  // The same image for ReadImage; null if it could not be opened (reads then
+  // copy from the mapping).
+  std::unique_ptr<xe::filesystem::FileHandle> file_;
+
+  typedef struct {
+    uint8_t* ptr;
+    size_t size;         // Size (bytes) of total image.
+    size_t game_offset;  // Offset (bytes) of game partition.
+    size_t root_sector;  // Offset (sector) of root.
+    size_t root_offset;  // Offset (bytes) of root.
+    size_t root_size;    // Size (bytes) of root.
+    // Mastering time from the volume descriptor (FILETIME); every entry
+    // reports it, as the console's driver does.
+    uint64_t volume_timestamp;
+  } ParseState;
+
+  Error Verify(ParseState* state);
+  bool VerifyMagic(ParseState* state, size_t offset);
+  Error ReadAllEntries(ParseState* state, const uint8_t* root_buffer);
+  bool ReadEntry(ParseState* state, const uint8_t* buffer,
+                 uint16_t entry_ordinal, DiscImageEntry* parent);
+};
+
+}  // namespace vfs
+}  // namespace xe
+
+#endif  // XENIA_VFS_DEVICES_DISC_IMAGE_DEVICE_H_

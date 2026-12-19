@@ -1,0 +1,7 @@
+# XenNative built-in per-title config: Costume Quest (58410A79).
+# The title exports memory from rasterizing vertex shaders; with the Metal
+# rasterizing-export path disabled, its title screen and 2D artwork show
+# scrambled white/red tile blocks and vertical bars, and dialog scenes show
+# exploded geometry. Routing those exports fixes the rendering.
+[GPU]
+metal_memexport_raster = true

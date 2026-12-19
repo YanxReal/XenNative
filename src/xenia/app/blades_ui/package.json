@@ -1,0 +1,40 @@
+{
+  "name": "xennative-blades",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "description": "The XenNative dashboard: an Xbox One-style front end built into dist/ and bundled beside the binary as blades/.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build && node tools/native-strings.mjs",
+    "preview": "vite preview",
+    "gen:cvars": "python3 tools/gen-mock-cvars.py ../.. src/mock-cvars.json",
+    "check": "node tools/check.mjs",
+    "test": "node --test tests/*.test.mjs && node tests/x1-nav.mjs && node tests/mapping-lab.mjs && node tests/x1-contrast.mjs",
+    "gen:design": "node ../../../../tools/design/generate.mjs",
+    "check:design": "node ../../../../tools/design/generate.mjs --check",
+    "i18n": "node tools/i18n.mjs",
+    "i18n:baseline": "node tools/i18n.mjs --update-baseline"
+  },
+  "dependencies": {
+    "@types/three": "^0.187.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "yaml": "^2.9.1"
+  }
+}

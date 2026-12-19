@@ -1,0 +1,15 @@
+# XenNative per-title config sample for GitHub issue 23 (Battlefield 3,
+# 45410950). NOT applied automatically: copy it to the storage root's
+# config/ folder as 45410950.config.toml.
+#
+# The built-in config already routes the rasterizing vertex exports that fixed
+# the train scene. The first-person weapon still draws spikes. The next
+# A/B is eager publication: copy GPU-written pages back to guest RAM at swaps
+# and fence packets instead of on first CPU access. It can cost frame rate, so
+# it is not a shipped default.
+#
+# Also useful while testing: XE_METAL_MEMEXPORT_LOG=1 names the consumer of
+# every exported range, and XE_METAL_RASTER_EXPORT_BARRIER=0 drops the
+# in-encoder barrier for the routed producer (a diagnostic, not a fix).
+[GPU]
+metal_eager_publish_title = true

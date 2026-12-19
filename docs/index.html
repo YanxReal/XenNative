@@ -1,0 +1,648 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#080808">
+  <title data-i18n="meta.title">XenNative — Xbox 360 emulation for Apple silicon</title>
+  <meta name="description" content="XenNative is a free, open-source Xbox 360 emulator for Apple silicon Macs with a native Metal renderer, an Xbox-style dashboard, upscaling, System Link and more." data-i18n-attr="content:meta.description">
+  <link rel="canonical" href="https://yanxreal.github.io/XenNative/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="XenNative">
+  <meta property="og:title" content="XenNative — Xbox 360 emulation for Apple silicon" data-i18n-attr="content:meta.title">
+  <meta property="og:description" content="XenNative is a free, open-source Xbox 360 emulator for Apple silicon Macs with a native Metal renderer, an Xbox-style dashboard, upscaling, System Link and more." data-i18n-attr="content:meta.description">
+  <meta property="og:locale" content="en_US" data-i18n-attr="content:meta.ogLocale">
+  <meta property="og:url" content="https://yanxreal.github.io/XenNative/">
+  <meta property="og:image" content="https://yanxreal.github.io/XenNative/images/dashboard.webp">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="752">
+  <meta property="og:image:alt" content="The XenNative dashboard showing a recently played game and the game library." data-i18n-attr="content:meta.ogImageAlt">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="XenNative — Xbox 360 emulation for Apple silicon" data-i18n-attr="content:meta.title">
+  <meta name="twitter:description" content="XenNative is a free, open-source Xbox 360 emulator for Apple silicon Macs with a native Metal renderer, an Xbox-style dashboard, upscaling, System Link and more." data-i18n-attr="content:meta.description">
+  <meta name="twitter:image" content="https://yanxreal.github.io/XenNative/images/dashboard.webp">
+  <link rel="icon" type="image/png" sizes="64x64" href="site/favicon.png">
+  <link rel="apple-touch-icon" href="site/apple-touch-icon.png">
+  <link rel="preload" href="site/fonts/selawik-300.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="site/fonts/selawik-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="images/dashboard.webp" as="image" type="image/webp" fetchpriority="high">
+  <link rel="stylesheet" href="site/site.css">
+  <script src="site/i18n.js" defer></script>
+  <script src="site/site.js" defer></script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "SoftwareApplication",
+      "name": "XenNative",
+      "description": "A free, open-source Xbox 360 emulator for Apple silicon Macs with a native Metal renderer and an Xbox-style dashboard.",
+      "operatingSystem": "macOS 15+",
+      "applicationCategory": "GameApplication",
+      "url": "https://yanxreal.github.io/XenNative/",
+      "downloadUrl": "https://github.com/YanxReal/XenNative/releases",
+      "license": "https://github.com/YanxReal/XenNative/blob/main/LICENSE",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="#home" aria-label="XenNative home" data-i18n-attr="aria-label:brand.homeLabel">
+        <img src="site/icon-256.png" width="38" height="38" alt="">
+        <span>XenNative</span>
+      </a>
+
+      <nav aria-label="Primary" data-i18n-attr="aria-label:nav.label">
+        <button class="nav-toggle" type="button" popovertarget="primary-menu" aria-controls="primary-menu" aria-expanded="false" aria-label="Open navigation" data-i18n-attr="aria-label:nav.open">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" focusable="false">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </button>
+        <ul id="primary-menu" class="site-nav" popover="auto">
+          <li><a href="#features" data-i18n="nav.features">Features</a></li>
+          <li><a href="#screens" data-i18n="nav.screens">Screenshots</a></li>
+          <li><a href="#compatibility" data-i18n="nav.compatibility">Compatibility</a></li>
+          <li><a href="#download" data-i18n="nav.download">Download</a></li>
+          <li><a href="#support" data-i18n="nav.support">Support</a></li>
+          <li><a href="#faq" data-i18n="nav.faq">FAQ</a></li>
+        </ul>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn--primary btn--small header-cta" href="#download" data-i18n="nav.download">Download</a>
+        <div class="lang-switch" role="group" aria-label="Language" data-i18n-attr="aria-label:lang.label">
+          <button class="lang-item" type="button" data-set-locale="en" lang="en" aria-pressed="true">EN</button>
+          <button class="lang-item" type="button" data-set-locale="es" lang="es" aria-pressed="false">ES</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="home" aria-labelledby="hero-title">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="hero.eyebrow">Xbox 360 emulation for Apple silicon</p>
+          <h1 id="hero-title" data-i18n-html="hero.title">Xbox 360 games, <span>at home on the Mac.</span></h1>
+          <p class="lead" data-i18n="hero.lead">XenNative is a free, open-source Xbox 360 emulator for Apple silicon Macs: a native Metal renderer, an Xbox-style dashboard and one tidy home for your games, saves and settings.</p>
+          <div class="hero-actions">
+            <a class="btn btn--primary" href="#download">
+              <span class="btn-orb" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/>
+                </svg>
+              </span>
+              <span data-i18n="cta.download">Download for Apple silicon</span>
+            </a>
+            <a class="btn btn--ghost" href="#features">
+              <span data-i18n="hero.more">See what’s inside</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5v14M6 13l6 6 6-6"/>
+              </svg>
+            </a>
+            <a class="btn btn--ghost" href="#support">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 20.2c-.3 0-.7-.1-.9-.4C7.4 16.4 4 13.5 4 9.6 4 7 6 5 8.5 5c1.4 0 2.7.6 3.5 1.8C12.8 5.6 14.1 5 15.5 5 18 5 20 7 20 9.6c0 3.9-3.4 6.8-7.1 10.2-.2.3-.6.4-.9.4Z"/>
+              </svg>
+              <span data-i18n="hero.support">Support the project</span>
+            </a>
+          </div>
+          <ul class="pills" aria-label="Platform highlights" data-i18n-attr="aria-label:hero.pillsLabel">
+            <li class="pill" data-i18n="hero.pill1">macOS 15+</li>
+            <li class="pill" data-i18n="hero.pill2">Apple silicon</li>
+            <li class="pill" data-i18n="hero.pill3">Native Metal</li>
+            <li class="pill" data-i18n="hero.pill4">Open source</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual">
+          <div class="hero-glow" aria-hidden="true"></div>
+          <figure class="hero-frame">
+            <img src="images/dashboard.webp" width="1280" height="752" alt="The XenNative dashboard showing a recently played game, quick actions and a row of games from the library." fetchpriority="high" decoding="async" data-i18n-attr="alt:hero.imgAlt">
+          </figure>
+          <div class="float-chip float-chip--tl" aria-hidden="true">
+            <span class="float-chip__dot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="7" y="7" width="10" height="10" rx="2"/>
+                <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>
+              </svg>
+            </span>
+            <span class="float-chip__text">
+              <span data-i18n="hero.float1Title">Native Metal</span>
+              <small data-i18n="hero.float1Sub">Apple silicon GPU</small>
+            </span>
+          </div>
+          <div class="float-chip float-chip--br" aria-hidden="true">
+            <span class="float-chip__dot">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/>
+                <path d="m14 10 7-7M15 3h6v6"/>
+              </svg>
+            </span>
+            <span class="float-chip__text">
+              <span data-i18n="hero.float2Title">Up to 3x resolution</span>
+              <small data-i18n="hero.float2Sub">FSR, CAS &amp; MetalFX</small>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow" data-i18n="features.eyebrow">Features</p>
+          <h2 id="features-title" data-i18n="features.title">Everything you need, under one roof.</h2>
+          <p data-i18n="features.lead">From the first draw to the last save, XenNative handles the details so you can get back to playing. Every screen works with a controller, keyboard and mouse.</p>
+        </header>
+
+        <div class="features-grid">
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="7" y="7" width="10" height="10" rx="2"/>
+                <path d="M9 3v4M15 3v4M9 17v4M15 17v4M3 9h4M3 15h4M17 9h4M17 15h4"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.1.title">Native Metal renderer</h3>
+            <p data-i18n="features.1.body">Games draw directly through Metal on Apple silicon GPUs, with no translation layer in the way.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/>
+                <path d="m14 10 7-7M15 3h6v6"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.2.title">Sharp at every scale</h3>
+            <p data-i18n="features.2.body">Render above the console’s native resolution from 1x to 3x and beyond, then polish the picture with AMD FSR, CAS or Apple MetalFX.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 10.5 12 3.8l8.5 6.7"/>
+                <path d="M5.5 9.5v9.2c0 .7.6 1.3 1.3 1.3h10.4c.7 0 1.3-.6 1.3-1.3V9.5"/>
+                <path d="M9.7 20v-5.1c0-.6.5-1.1 1.1-1.1h2.4c.6 0 1.1.5 1.1 1.1V20"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.3.title">Xbox-style dashboard</h3>
+            <p data-i18n="features.3.body">Open the dashboard over a running game with the Guide button, F6 or ⌘, — the game pauses while you browse and picks up where you left off.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0V4Z"/>
+                <path d="M7 6H4v2a3 3 0 0 0 3 3M17 6h3v2a3 3 0 0 1-3 3"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.4.title">Library &amp; achievements</h3>
+            <p data-i18n="features.4.body">Point XenNative at your folders and it fills the library with box art. Track Gamerscore and browse unlocked and locked achievements for every game you have played.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/>
+                <path d="m4 7.5 8 4.5 8-4.5M12 12v9"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.5.title">DLC &amp; title updates</h3>
+            <p data-i18n="features.5.body">Install downloadable content and title updates, filter them at a glance, reveal any package in Finder and see DLC and TU badges on each game.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M7.4 7.5h9.2c2.4 0 4.2 1.8 4.4 4.2l.4 4.1c.2 2-1.4 3.7-3.4 3.7-1.2 0-2.3-.6-3-1.6l-.8-1.2c-.4-.6-1-.9-1.7-.9h-1c-.7 0-1.3.3-1.7.9l-.8 1.2c-.7 1-1.8 1.6-3 1.6-2 0-3.6-1.7-3.4-3.7l.4-4.1C3.2 9.3 5 7.5 7.4 7.5Z"/>
+                <path d="M8 11v3M6.5 12.5h3"/>
+                <circle cx="15.7" cy="11.5" r=".9" fill="currentColor" stroke="none"/>
+                <circle cx="17.8" cy="13.4" r=".9" fill="currentColor" stroke="none"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.6.title">Controllers &amp; input</h3>
+            <p data-i18n="features.6.body">Most controllers macOS recognises work out of the box. Remap buttons, tune vibration and stick dead zones, or play from the keyboard.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4.5 9.5h3l4-3.2v11.4l-4-3.2h-3z"/>
+                <path d="M15 9.2a4 4 0 0 1 0 5.6M17.6 6.6a7.6 7.6 0 0 1 0 10.8"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.7.title">CoreAudio &amp; surround</h3>
+            <p data-i18n="features.7.body">Native CoreAudio output with stereo, 5.1 surround PCM and Dolby Digital 5.1 passthrough, channel mapping and a built-in speaker test.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="4" width="17" height="7" rx="2"/>
+                <circle cx="8" cy="7.5" r="1.1" fill="currentColor" stroke="none"/>
+                <path d="M12 8.5h5M6 15.5c1.4-1.3 3.4-2 6-2s4.6.7 6 2M8 19h8"/>
+              </svg>
+            </span>
+            <h3><span data-i18n="features.8.title">Kinect</span> <span class="tag" data-i18n="features.8.tag">Beta</span></h3>
+            <p data-i18n="features.8.body">Connect an Xbox 360 Kinect sensor over USB for camera and depth previews, motor tilt, skeleton overlay and microphone input in supported titles.</p>
+          </article>
+
+          <article class="card">
+            <span class="card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="5" cy="12" r="2.2"/>
+                <circle cx="19" cy="5" r="2.2"/>
+                <circle cx="19" cy="19" r="2.2"/>
+                <path d="m7 11 9.8-5M7 13l9.8 5"/>
+              </svg>
+            </span>
+            <h3 data-i18n="features.9.title">System Link</h3>
+            <p data-i18n="features.9.body">Play LAN multiplayer between Macs over Ethernet or Wi-Fi. XenNative asks for Local Network access only when you need it, and keeps traffic isolated per game.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="screens" aria-labelledby="screens-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow" data-i18n="screens.eyebrow">Screenshots</p>
+          <h2 id="screens-title" data-i18n="screens.title">A dashboard that feels right at home.</h2>
+          <p data-i18n="screens.lead">Designed around the console experience: big focus targets, clear typography and everything a button press away. Open it with Guide, F6 or ⌘, while a game is running.</p>
+        </header>
+
+        <div class="showcase-grid">
+          <figure class="shot-card">
+            <img src="images/dashboard.webp" width="1280" height="752" loading="lazy" decoding="async" alt="Home screen of the XenNative dashboard with a recent game, quick actions and the Jump back in row." data-i18n-attr="alt:screens.1.alt">
+            <figcaption>
+              <strong data-i18n="screens.1.title">Home</strong>
+              <span data-i18n="screens.1.body">Pick up where you left off, with recent games and achievements at a glance.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="images/library.webp" width="1280" height="752" loading="lazy" decoding="async" alt="The My games and apps library in XenNative with search, sorting and a grid of game covers." data-i18n-attr="alt:screens.2.alt">
+            <figcaption>
+              <strong data-i18n="screens.2.title">My games</strong>
+              <span data-i18n="screens.2.body">Search, sort and launch everything in your library, with DLC and TU badges.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="images/settings.webp" width="1280" height="752" loading="lazy" decoding="async" alt="The XenNative settings hub showing Display and sound, CPU and compatibility, Controllers and input, Profiles and account, and System and storage." data-i18n-attr="alt:screens.3.alt">
+            <figcaption>
+              <strong data-i18n="screens.3.title">Settings</strong>
+              <span data-i18n="screens.3.body">Display, audio, CPU, controllers and storage live in one clear hub.</span>
+            </figcaption>
+          </figure>
+          <figure class="shot-card">
+            <img src="images/controller.webp" width="1280" height="752" loading="lazy" decoding="async" alt="The XenNative Controllers and input screen with a controller diagram and button mapping list." data-i18n-attr="alt:screens.4.alt">
+            <figcaption>
+              <strong data-i18n="screens.4.title">Controllers &amp; input</strong>
+              <span data-i18n="screens.4.body">Map buttons on a picture of the pad, tune dead zones and set up players.</span>
+            </figcaption>
+          </figure>
+        </div>
+        <p class="section-note" data-i18n="screens.note">Screenshots use the dashboard’s built-in mock library, so they do not show a real person’s games or profile.</p>
+      </div>
+    </section>
+
+    <section class="section" id="compatibility" aria-labelledby="compat-title">
+      <div class="wrap">
+        <div class="compat-panel">
+          <div>
+            <p class="eyebrow" data-i18n="compat.eyebrow">Tested on real Macs</p>
+            <h2 id="compat-title" data-i18n="compat.title">Check compatibility before you play.</h2>
+            <p class="lead" data-i18n="compat.lead">Every release is exercised across a growing library of Xbox 360 and Xbox Live Arcade titles. Browse results by game, see how each title holds up at 1x, 2x and 3x, and check which games work over System Link.</p>
+            <div class="compat-links">
+              <a class="btn btn--primary" href="https://github.com/YanxReal/XenNative/blob/main/docs/compatibility.md">
+                <span data-i18n="compat.linkList">Compatibility list</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14M13 6l6 6-6 6"/>
+                </svg>
+              </a>
+              <a class="btn btn--ghost" href="https://github.com/YanxReal/XenNative/blob/main/docs/scaling.md" data-i18n="compat.linkScaling">2x &amp; 3x benchmarks</a>
+              <a class="btn btn--ghost" href="https://github.com/YanxReal/XenNative/blob/main/docs/system_link_compatibility.md" data-i18n="compat.linkSystemLink">System Link list</a>
+            </div>
+          </div>
+
+          <div>
+            <div class="stats">
+              <div class="stat">
+                <span class="stat__value stat__value--wide" data-i18n="compat.stat1Value">407 + 349</span>
+                <span class="stat__label" data-i18n="compat.stat1Label">titles tracked across retail and Xbox Live Arcade</span>
+              </div>
+              <div class="stat">
+                <span class="stat__value" data-i18n="compat.stat2Value">5</span>
+                <span class="stat__label" data-i18n="compat.stat2Label">Apple silicon Macs in the benchmark tables</span>
+              </div>
+              <div class="stat">
+                <span class="stat__value" data-i18n="compat.stat3Value">1x–3x</span>
+                <span class="stat__label" data-i18n="compat.stat3Label">internal resolution scales measured</span>
+              </div>
+            </div>
+            <ul class="mac-list" aria-label="Macs in the benchmark tables" data-i18n-attr="aria-label:compat.macsLabel">
+              <li class="mac-chip">M4 mini</li>
+              <li class="mac-chip">M4 Pro</li>
+              <li class="mac-chip">M1 Max</li>
+              <li class="mac-chip">M5 Max</li>
+              <li class="mac-chip">M6</li>
+            </ul>
+            <p class="compat-footnote" data-i18n-html="compat.footnote">Some titles still have rough edges. If a game misbehaves, the <a href="https://github.com/YanxReal/XenNative/blob/main/docs/troubleshooting.md">troubleshooting guide</a> and the <a href="https://github.com/YanxReal/XenNative/issues">issue tracker</a> are the fastest way to get unstuck.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download" aria-labelledby="download-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow" data-i18n="download.eyebrow">Get started</p>
+          <h2 id="download-title" data-i18n="download.title">Up and running in a couple of minutes.</h2>
+          <p data-i18n="download.lead">Download the latest release, drag XenNative into Applications and point it at the folders where your games already live.</p>
+        </header>
+
+        <div class="download-grid">
+          <article class="panel download-panel">
+            <div class="download-head">
+              <img src="site/icon-256.png" width="78" height="78" alt="" loading="lazy">
+              <div>
+                <h3 data-i18n="download.appTitle">XenNative for Mac</h3>
+                <p data-i18n="download.appMeta">Free &amp; open source · BSD-3-Clause license</p>
+              </div>
+            </div>
+            <p data-i18n="download.intro">Everything runs locally on your Mac with no account, no ads and no telemetry. A single data folder keeps your saves, profiles, installed content, caches and settings together.</p>
+            <div class="btn-row">
+              <a class="btn btn--primary" href="https://github.com/YanxReal/XenNative/releases" data-release-link>
+                <span class="btn-orb" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 20h14"/>
+                  </svg>
+                </span>
+                <span data-i18n="cta.download">Download for Apple silicon</span>
+              </a>
+              <a class="btn btn--ghost" href="https://github.com/YanxReal/XenNative/blob/main/docs/building.md" data-i18n="download.build">Build from source</a>
+            </div>
+            <p class="note"><span data-release-label data-i18n="download.latestFallback">Latest release on GitHub</span> · <a href="https://github.com/YanxReal/XenNative/blob/main/docs/release-history.md" data-i18n="download.releaseHistory">Release history</a></p>
+            <hr class="panel-rule">
+            <h3 data-i18n="download.reqTitle">Requirements</h3>
+            <ul class="check-list">
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+                <span data-i18n-html="download.req1"><strong>macOS 15 Sequoia</strong> or newer</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+                <span data-i18n-html="download.req2"><strong>Apple silicon Mac</strong> (arm64)</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+                <span data-i18n-html="download.req3"><strong>2–3 GB free memory</strong> while a game runs</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+                <span data-i18n-html="download.req4"><strong>A game controller</strong> — most controllers macOS recognises work</span>
+              </li>
+              <li>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7"/></svg>
+                <span data-i18n-html="download.req5"><strong>Your own Xbox 360 games</strong> — disc images, unpacked game folders or packages</span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="panel">
+            <h3 data-i18n="download.stepsTitle">Install in three steps</h3>
+            <ol class="steps">
+              <li>
+                <h4 data-i18n="download.step1Title">Download and drag</h4>
+                <p data-i18n-html="download.step1Body">Open the DMG from GitHub Releases and drag <strong>XenNative</strong> into Applications.</p>
+              </li>
+              <li>
+                <h4 data-i18n="download.step2Title">Open it the first time</h4>
+                <p data-i18n-html="download.step2Body">Release builds are ad-hoc signed and not notarized. If macOS blocks the first launch, allow it in <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>, or clear the quarantine flag in Terminal:</p>
+                <div class="code-block">
+                  <code id="quarantine-command">xattr -dr com.apple.quarantine /Applications/XenNative.app</code>
+                  <button class="copy-btn" type="button" data-copy="#quarantine-command" aria-label="Copy command" data-i18n-attr="aria-label:download.copyAria">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="8" y="8" width="11" height="11" rx="2"/>
+                      <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+                    </svg>
+                    <span class="copy-label" data-i18n="download.copy">Copy</span>
+                  </button>
+                </div>
+                <span class="visually-hidden" role="status" aria-live="polite" data-copy-status></span>
+              </li>
+              <li>
+                <h4 data-i18n="download.step3Title">Add your games</h4>
+                <p data-i18n-html="download.step3Body">Open <strong>My games → Game folders → Add</strong> and choose where your games live. Everything else lives under <strong>~/XenNative</strong> by default; you can move the whole folder any time from <strong>Settings → System</strong>.</p>
+              </li>
+            </ol>
+            <p class="note" data-i18n-html="download.note">Need more detail? The <a href="https://github.com/YanxReal/XenNative/blob/main/docs/user_guide.md">user guide</a> covers controllers, graphics, audio, Kinect and every file XenNative keeps.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="support" aria-labelledby="support-title">
+      <div class="wrap">
+        <div class="support-panel">
+          <div>
+            <p class="eyebrow" data-i18n="support.eyebrow">Support XenNative</p>
+            <h2 id="support-title" data-i18n="support.title">Keep XenNative independent.</h2>
+            <p data-i18n="support.body1">XenNative is a labor of love: an independent project with no ads, accounts or paid tiers. If it brings your games to the Mac and you enjoy using it, you can support development voluntarily — every contribution helps cover testing, infrastructure and hardware.</p>
+            <p data-i18n="support.body2">Sponsors also unlock an alternate app icon and a thank-you card inside the app. Thank you for keeping the project going.</p>
+            <p class="support-note" data-i18n="support.tierNote">Benefits depend on the subscription tier you choose on GitHub Sponsors or Patreon; some tiers may include additional benefits not described here.</p>
+          </div>
+          <div class="support-actions">
+            <a class="btn btn--green" href="https://github.com/sponsors/YanxReal" data-i18n="support.github">Sponsor on GitHub</a>
+            <a class="btn btn--ghost" href="https://www.patreon.com/YanxReal" data-i18n="support.patreon">Support on Patreon</a>
+          </div>
+        </div>
+
+        <div class="resource-grid">
+          <a class="resource-card" href="https://github.com/YanxReal/XenNative/blob/main/docs/user_guide.md">
+            <span class="resource-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/>
+                <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 20.5ZM8 7h8M8 11h6"/>
+              </svg>
+            </span>
+            <span>
+              <strong data-i18n="support.res1Title">User guide</strong>
+              <small data-i18n="support.res1Body">Install, add games and find every setting.</small>
+            </span>
+          </a>
+          <a class="resource-card" href="https://github.com/YanxReal/XenNative/blob/main/docs/troubleshooting.md">
+            <span class="resource-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L4 17l3 3 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.6-.6-.6-2.6 2.6-2.2Z"/>
+              </svg>
+            </span>
+            <span>
+              <strong data-i18n="support.res2Title">Troubleshooting</strong>
+              <small data-i18n="support.res2Body">Fix common launch, graphics and performance issues.</small>
+            </span>
+          </a>
+          <a class="resource-card" href="https://github.com/YanxReal/XenNative/blob/main/docs/building.md">
+            <span class="resource-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/>
+              </svg>
+            </span>
+            <span>
+              <strong data-i18n="support.res3Title">Build &amp; contribute</strong>
+              <small data-i18n="support.res3Body">Build from source, run tests or send a pull request.</small>
+            </span>
+          </a>
+          <a class="resource-card" href="https://github.com/YanxReal/XenNative/issues">
+            <span class="resource-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8" y="7" width="8" height="12" rx="4"/>
+                <path d="M9 7a3 3 0 0 1 6 0M4 11h4M16 11h4M4 17h4M16 17h4M12 7v12"/>
+              </svg>
+            </span>
+            <span>
+              <strong data-i18n="support.res4Title">Report an issue</strong>
+              <small data-i18n="support.res4Body">Tell us when a game misbehaves or something breaks.</small>
+            </span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq" aria-labelledby="faq-title">
+      <div class="wrap">
+        <header class="section-head">
+          <p class="eyebrow" data-i18n="faq.eyebrow">Questions</p>
+          <h2 id="faq-title" data-i18n="faq.title">Good to know.</h2>
+        </header>
+
+        <div class="faq-list">
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q1">Which Macs does XenNative support?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a1">XenNative runs on Apple silicon Macs (arm64) with macOS 15 Sequoia or later. Intel Macs and Universal 2 builds are not supported.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q2">Do I need my own Xbox 360 games?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a2">Yes. XenNative does not include any games. Use backups of titles you own: disc images (.iso), unpacked game folders with a <code>default.xex</code>, or downloaded packages such as Xbox Live Arcade titles and demos.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q3">Is XenNative free?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a3">Yes. XenNative is free and open source under the BSD-3-Clause license. Sponsorship is optional; it unlocks an alternate app icon and a thank-you card in the app, and helps cover testing and hardware.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q4">Why does macOS warn when I first open it?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a4">Release builds are ad-hoc signed and not notarized, so macOS may block the first launch. Open <strong>System Settings → Privacy &amp; Security</strong> and choose <strong>Open Anyway</strong> beside the XenNative notice, or remove the quarantine flag from Terminal.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q5">Where are my saves and settings stored?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a5">Everything lives inside one data folder, <code>~/XenNative</code> by default: saves, installed content, caches, screenshots, profiles, settings and logs. You can move the whole folder from <strong>Settings → System → XenNative data folder</strong>.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q6">Does it support online play, Kinect or microphones?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a6">System Link multiplayer works between Macs on your local network. Kinect support is in Beta for USB Xbox 360 sensors. USB microphones work in games such as Rock Band and Guitar Hero. Original Xbox Live services are not part of XenNative.</p>
+            </div>
+          </details>
+
+          <details name="faq">
+            <summary>
+              <span data-i18n="faq.q7">How can I help?</span>
+              <span class="faq-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>
+            </summary>
+            <div class="faq-body">
+              <p data-i18n-html="faq.a7">Try development builds, report compatibility results, improve a translation or send a pull request. The <a href="https://github.com/YanxReal/XenNative/blob/main/CONTRIBUTING.md">contributing guide</a> and the <a href="https://github.com/YanxReal/XenNative/issues">issue tracker</a> are the place to start. You can also support the project through <a href="https://github.com/sponsors/YanxReal">GitHub Sponsors</a> or <a href="https://www.patreon.com/YanxReal">Patreon</a>.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand-col">
+          <a class="footer-brand" href="#home" aria-label="XenNative home" data-i18n-attr="aria-label:brand.homeLabel">
+            <img src="site/icon-256.png" width="32" height="32" alt="" loading="lazy">
+            <span>XenNative</span>
+          </a>
+          <p class="footer-blurb" data-i18n="footer.blurb">Xbox 360 emulation for Apple silicon Macs, built around a native Metal renderer and an Xbox-style dashboard.</p>
+        </div>
+
+        <div class="footer-col">
+          <h2 data-i18n="footer.colProduct">Product</h2>
+          <ul>
+            <li><a href="#features" data-i18n="nav.features">Features</a></li>
+            <li><a href="#screens" data-i18n="nav.screens">Screenshots</a></li>
+            <li><a href="#compatibility" data-i18n="nav.compatibility">Compatibility</a></li>
+            <li><a href="#download" data-i18n="nav.download">Download</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h2 data-i18n="footer.colDocs">Documentation</h2>
+          <ul>
+            <li><a href="https://github.com/YanxReal/XenNative/blob/main/docs/user_guide.md" data-i18n="footer.guide">User guide</a></li>
+            <li><a href="https://github.com/YanxReal/XenNative/blob/main/docs/building.md" data-i18n="footer.building">Building</a></li>
+            <li><a href="https://github.com/YanxReal/XenNative/blob/main/docs/troubleshooting.md" data-i18n="footer.troubleshooting">Troubleshooting</a></li>
+            <li><a href="https://github.com/YanxReal/XenNative/blob/main/docs/release-history.md" data-i18n="footer.releaseHistory">Release history</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h2 data-i18n="footer.colCommunity">Community</h2>
+          <ul>
+            <li><a href="https://github.com/YanxReal/XenNative">GitHub</a></li>
+            <li><a href="https://github.com/YanxReal/XenNative/issues" data-i18n="footer.issues">Issues</a></li>
+            <li><a href="https://github.com/YanxReal/XenNative/blob/main/CONTRIBUTING.md" data-i18n="footer.contributing">Contributing</a></li>
+            <li><a href="https://github.com/sponsors/YanxReal">GitHub Sponsors</a></li>
+            <li><a href="https://www.patreon.com/YanxReal">Patreon</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <p data-i18n="footer.legal">© 2026 XenNative · YanxReal. Xbox 360 is a trademark of Microsoft. XenNative is not affiliated with Microsoft, Apple or the Xenia projects. Bring your own games.</p>
+        <p><a href="https://github.com/YanxReal/XenNative/blob/main/LICENSE" data-i18n="footer.license">BSD-3-Clause license</a> · <a href="https://github.com/YanxReal/XenNative#credits" data-i18n="footer.credits">Credits</a></p>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,27 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+[*.{cc,cpp,c,h,hpp,m,mm}]
+indent_size = 2
+
+[*.{py,sh}]
+indent_size = 4
+
+[*.sh]
+indent_style = space
+
+[Makefile]
+indent_style = tab
+
+[*.{md,markdown}]
+trim_trailing_whitespace = false
+
+[*.{png,jpg,jpeg,webp,icns,woff2,pdf}]
+insert_final_newline = false

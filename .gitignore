@@ -1,0 +1,143 @@
+# ==============================================================================
+# Misc system junk
+# ==============================================================================
+
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.com.apple.*
+Thumbs.db
+Desktop.ini
+.svn
+
+# Microprofile settings
+.microprofilepreset.*
+
+# ==============================================================================
+# Projects/IDE files
+# ==============================================================================
+
+*~
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+
+# VIM
+.*.sw[a-z]
+*.un~
+Session.vim
+
+# TextMate
+*.tmproj
+*.tmproject
+tmtags
+
+# Eclipse
+.project
+.metadata
+
+# WebStorm
+.idea
+
+# Build output
+bin/
+obj/
+
+# VSCode
+.vscode
+
+# ==============================================================================
+# Temp generated code
+# ==============================================================================
+
+*.py[co]
+.coverage
+*.o
+*.aps
+
+# Generated shader bytecode
+src/xenia/gpu/shaders/bytecode/d3d12_5_1/
+src/xenia/gpu/shaders/bytecode/metal/
+src/xenia/ui/shaders/bytecode/d3d12_5_1/
+src/xenia/ui/shaders/bytecode/metal/
+
+# ==============================================================================
+# Logs and dumps
+# ==============================================================================
+
+pnpm-debug.log
+private/
+*.trace
+imgui.ini
+*.log
+
+# ==============================================================================
+# Build system output
+# ==============================================================================
+
+# pnpm/node
+.lock-wscript
+node_modules/
+node_modules/**/build/
+node_modules/.bin/
+
+# coverage/etc
+/scratch/
+
+# GPU trace captures — NEVER commit. Commercial .xtr traces embed guest
+# physical memory (game code, textures, assets); decoded EDRAM snapshots and
+# framebuffer PNGs embed game imagery. The local commercial corpus lives at
+# $XENIA_TRACE_CORPUS (see tools/gpu_trace_analysis/README.md), outside the repo.
+*.xtr
+*.edram.bin
+manifest.jsonl
+capture_meta.json
+
+/build/
+/build-arm64/
+/build-x64/
+
+# macOS distribution build artifacts (the .app/.dmg live under /build/dist and
+# are already covered by /build/; these catch outputs produced elsewhere and
+# Mac-specific build cruft). The committed packaging inputs - package_mac.sh,
+# Info.plist.in, xenia.dist.entitlements, xennative.icns - are NOT ignored.
+*.dmg
+*.dSYM/
+**/xcuserdata/
+
+# ==============================================================================
+# Local-only paths
+# ==============================================================================
+
+# Discord Social SDK (proprietary, downloaded from the Discord Developer
+# Portal after enabling the Social SDK for the XenNative application).
+/third_party/discord_social_sdk/
+.vagrant
+/attic/
+/content/
+/third_party/binutils/binutils-2.24.tar.gz
+/third_party/binutils/binutils-2.24/
+/third_party/binutils/bin/
+/third_party/binutils/powerpc-none-elf/
+/third_party/binutils/share/
+/third_party/vasm/
+/profile_print_times.py
+/profile_times.txt
+/cache
+/cache1
+/cache0
+/devkit
+recent.toml
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Live-test baseline working tree: seeded storage root (game saves), isolated
+# cache roots, and per-run logs. Evidence, not source.
+/scratch/
+
+/design/generated/

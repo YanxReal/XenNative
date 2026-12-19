@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template. tools/build/package_mac.sh substitutes the @TOKENS@ at package
+     time. Not used by the bare-binary dev build. -->
+<plist version="1.0">
+<dict>
+	<!-- English is the fallback for a Mac language with no <code>.lproj in
+	     Contents/Resources (src/xenia/app/localization, generated from the
+	     dashboard's catalogs). -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleName</key>
+	<string>XenNative</string>
+	<key>CFBundleDisplayName</key>
+	<string>XenNative</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.yapps.xennative</string>
+	<key>CFBundleExecutable</key>
+	<string>XenNative</string>
+	<key>CFBundleIconFile</key>
+	<string>xennative.icns</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@SHORT_VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@BUILD_VERSION@</string>
+	<!-- release, development or sponsor: set by the packager (--channel) so
+	     the dashboard can adjust its support card for the build channel. -->
+	<key>XNBuildChannel</key>
+	<string>@BUILD_CHANNEL@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Yanx Studio. XenNative is an unofficial macOS port of Xenia Canary. BSD-3-Clause license.</string>
+	<!-- A game played with a controller: lets the GameController framework
+	     treat it as one, including handing the Home button to the app when
+	     it claims it (controller_home_button_mac.mm). -->
+	<key>GCSupportsControllerUserInteraction</key>
+	<true/>
+	<key>GCSupportedGameControllers</key>
+	<array>
+		<dict>
+			<key>ProfileName</key>
+			<string>ExtendedGamepad</string>
+		</dict>
+	</array>
+	<!-- System Link: games find each other with UDP broadcasts on the local
+	     network, which macOS gates behind the Local Network permission.
+	     Without this string the prompt has no explanation. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>XenNative uses your local network for System Link, so games can find and join each other on Macs and other devices on your network.</string>
+	<!-- USB microphone games (Rock Band, Guitar Hero, etc.): games capture
+	     live vocals from a plugged-in USB microphone or another Mac audio
+	     input device, which macOS gates behind the Microphone permission. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>XenNative uses your microphone for games that support a USB microphone, such as Rock Band and Guitar Hero.</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.games</string>
+</dict>
+</plist>

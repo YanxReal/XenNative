@@ -1,0 +1,21 @@
+# XenNative built-in per-title config: Rise of the Tomb Raider (53510823).
+# The title builds its 32x32x32 colour-grading LUT one slice per draw with a
+# full-viewport quad whose vertex shader leaves clip-space Z at -9 W (the
+# matrix in c40-c43 is the gameplay projection, the quad's Z is 0.5). The
+# console rasterizes it; a host that clips against the near plane drops all
+# 32 slices and the frame is graded through whatever the LUT memory held
+# (green / magenta casts). Depth clamping keeps the quad and
+# changes nothing else that was measured in this title.
+#
+# Whole-frame flashes in gameplay: two races in the Metal backend's lazy
+# publication. Re-asserting the straddler after lazy publication keeps
+# lazily published pages RAM-authoritative and removes the rings,
+# white-outs and white veils.
+# Single false-colour frames remain: about 20 per 480 s on an M4 Pro, about
+# one a minute on an M5 Max, none seen on an M1 Max.
+# metal_eager_publish_title removes every flash but holds an M1 Max at about
+# 15 fps, so it is left off for now to keep 30 fps.
+# TODO: fix the false-colour race (a stale colour-grading LUT read) or enable
+# the switch per chip, then revisit this setting.
+[GPU]
+force_depth_clamp = true

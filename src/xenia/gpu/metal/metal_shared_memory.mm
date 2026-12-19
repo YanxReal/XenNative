@@ -1,0 +1,935 @@
+/**
+ ******************************************************************************
+ * Xenia : Xbox 360 Emulator Research Project                                 *
+ ******************************************************************************
+ * Copyright 2026 Ben Vanik. All rights reserved.                             *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#include "xenia/gpu/metal/metal_shared_memory.h"
+
+#include "xenia/gpu/metal/metal_env_flags.h"
+#include "xenia/gpu/metal/metal_lazy_publication.h"
+
+#include <algorithm>
+
+#include "xenia/gpu/trace_writer.h"
+
+#import <Metal/Metal.h>
+
+#include <cstdlib>
+#include <chrono>
+#include <cstring>
+
+#include "xenia/base/cvar.h"
+#include "xenia/base/logging.h"
+#include "xenia/base/memory.h"
+#include "xenia/memory.h"
+
+DECLARE_bool(gpu_allow_invalid_upload_range);
+DECLARE_bool(protect_on_release);
+
+namespace xe {
+namespace gpu {
+namespace metal {
+
+namespace {
+
+// Apple's newBufferWithBytesNoCopy contract requires the wrapped allocation to
+// occupy ONE virtual-memory region. QueryProtect is this project's wrapper over
+// mach_vm_region (see base/memory_posix.cc): it reports the region containing
+// `base` and, in `length`, the distance from `base` to that region's end. So
+// the whole half-open interval is inside one region exactly when that distance
+// covers it. Checked before the Metal call because a wrap that spans a region
+// boundary is undefined rather than merely unsupported -- Metal is under no
+// obligation to fail it.
+bool IsSingleVmRegion(void* base, uint64_t length) {
+  size_t region_remaining = 0;
+  xe::memory::PageAccess access = xe::memory::PageAccess::kNoAccess;
+  if (!xe::memory::QueryProtect(base, region_remaining, access)) {
+    return false;
+  }
+  return uint64_t(region_remaining) >= length;
+}
+
+// Byte counters here are diagnostics that run for the whole life of a session
+// and are read as evidence. A wrapped total would read as a small number, i.e.
+// as "almost nothing was copied" -- the exact claim this pre-gate measures --
+// so they saturate instead.
+uint64_t SaturatingAdd(uint64_t accumulated, uint64_t added) {
+  return added > UINT64_MAX - accumulated ? UINT64_MAX : accumulated + added;
+}
+
+}  // namespace
+
+ZeroCopyAliasAttempt TryCreateZeroCopyAliasBuffer(void* device_handle,
+                                                  void* base, uint64_t length,
+                                                  bool force_rejection) {
+  ZeroCopyAliasAttempt attempt;
+  id<MTLDevice> device = (__bridge id<MTLDevice>)device_handle;
+
+  ZeroCopyContractInputs inputs;
+  inputs.base_address = uint64_t(reinterpret_cast<uintptr_t>(base));
+  inputs.length = length;
+  inputs.host_page_size = uint64_t(xe::memory::page_size());
+  inputs.device_max_buffer_length = device ? uint64_t([device maxBufferLength])
+                                           : 0;
+  inputs.force_rejection = force_rejection;
+  attempt.precondition = EvaluateZeroCopyPreconditions(inputs);
+  if (attempt.precondition != ZeroCopyPrecondition::kSatisfied) {
+    return attempt;
+  }
+
+  if (!IsSingleVmRegion(base, length)) {
+    attempt.device_step = ZeroCopyDeviceStep::kVmRegionRejected;
+    return attempt;
+  }
+
+  // Shared storage with Metal's DEFAULT hazard tracking. Untracked hazards are
+  // explicitly NOT taken here: the pre-gate changes where bytes live, not who
+  // orders in-flight GPU work, and the driver's tracking is what keeps the
+  // existing encoder ordering honest. No write-combined cache mode either --
+  // this mapping is ordinary cached guest RAM the CPU reads, and describing it
+  // otherwise would be a lie about memory Metal does not own.
+  id<MTLBuffer> buffer =
+      [device newBufferWithBytesNoCopy:base
+                                length:size_t(length)
+                               options:MTLResourceStorageModeShared |
+                                       MTLResourceHazardTrackingModeDefault
+                           deallocator:nil];
+  if (!buffer) {
+    attempt.device_step = ZeroCopyDeviceStep::kAllocationRejected;
+    return attempt;
+  }
+  // The postcondition that makes this an alias at all (see
+  // ZeroCopyContentsAreAlias).
+  if (!ZeroCopyContentsAreAlias([buffer contents], base)) {
+    attempt.device_step = ZeroCopyDeviceStep::kContentsRejected;
+    buffer = nil;  // ARC releases the partial result; nothing escapes.
+    return attempt;
+  }
+  attempt.device_step = ZeroCopyDeviceStep::kAccepted;
+  attempt.buffer = (__bridge_retained void*)buffer;
+  return attempt;
+}
+
+MetalSharedMemory::MetalSharedMemory(Memory& memory, void* device)
+    : SharedMemory(memory), device_(device) {}
+
+MetalSharedMemory::~MetalSharedMemory() { Shutdown(); }
+
+bool MetalSharedMemory::Initialize() {
+  id<MTLDevice> device = (__bridge id<MTLDevice>)device_;
+
+  // Exact opt-in. Parsed once, here, and recorded independently of what the
+  // attempt below concludes.
+  zero_copy_observation_ = ZeroCopyObservation();
+  zero_copy_observation_.requested =
+      IsZeroCopyGateEnabled(std::getenv(kZeroCopyGateEnvVar));
+
+  id<MTLBuffer> buffer = nil;
+  if (zero_copy_observation_.requested) {
+    ZeroCopyAliasAttempt attempt = TryCreateZeroCopyAliasBuffer(
+        device_, memory().TranslatePhysical(0), kBufferSize,
+        IsZeroCopyGateEnabled(std::getenv(kZeroCopyForceRejectEnvVar)));
+    zero_copy_observation_.precondition = attempt.precondition;
+    zero_copy_observation_.device_step = attempt.device_step;
+    if (attempt.buffer) {
+      id<MTLBuffer> candidate = (__bridge_transfer id<MTLBuffer>)attempt.buffer;
+      // OBSERVER READINESS IS A POSTCONDITION OF ACCEPTING THE ALIAS.
+      //
+      // Mirroring guest RAM gives the backend a snapshot; aliasing removes it,
+      // so an alias nobody is watching cannot be distinguished from an alias
+      // nobody raced. Ignoring this result would leave is_zero_copy_ true over
+      // an inactive, permanently empty observer, and the overlap report treats
+      // an empty snapshot as the required silence -- i.e. the run would read as
+      // clean evidence precisely because no evidence was being collected.
+      //
+      // So a failure here REJECTS the candidate rather than degrading it: the
+      // alias buffer is released, the pre-existing mirror is allocated below,
+      // and the verdict is the named observer_rejected step. It is deliberately
+      // not fatal -- the exact fallback this pre-gate already relies on is
+      // available, and failing the whole emulator over a diagnostic that is
+      // default-off would be a worse answer than not aliasing.
+      //
+      // The table is allocated HERE, before InitializeCommon registers the
+      // physical invalidation callback, because the faulting guest thread that
+      // fills it may not allocate.
+      if (zero_copy_overlap_.Initialize(
+              kBufferSize, page_size_log2(),
+              IsZeroCopyGateEnabled(
+                  std::getenv(kZeroCopyForceObserverRejectEnvVar)))) {
+        buffer = candidate;
+      } else {
+        // Leave nothing half-armed: an inactive observer is inert, so its
+        // stamping and observation entries do nothing whatever a caller asks.
+        zero_copy_overlap_.Shutdown();
+        candidate = nil;  // ARC releases the alias; guest RAM is untouched.
+        zero_copy_observation_.device_step =
+            ZeroCopyDeviceStep::kObserverRejected;
+      }
+    }
+  }
+
+  if (!buffer) {
+    // The mirror allocation: shared storage so uploads are plain host memcpys
+    // (unified memory on Apple Silicon).
+    const uint32_t mirror_length =
+        kBufferSize + (VfetchRenameEnabled() ? kRenameArenaBytes : 0u);
+    // The unified mirror is read on the CPU too: GPU-current resolve
+    // publication and memexport drains copy it into guest RAM. Write-combined
+    // CPU reads are uncached, about 0.5 GB/s on the M1 Max: Super Street
+    // Fighter II Turbo HD Remix publishes two 4 MB 1080p bands every frame
+    // (8.5 ms each, the frame at 30 fps); cached, 60.
+    // XE_METAL_SHARED_MIRROR_CACHED=0 restores the write-combined mirror.
+    const bool cached = SharedMirrorCachedEnabled();
+    buffer = [device newBufferWithLength:mirror_length
+                                 options:cached
+                                             ? MTLResourceStorageModeShared
+                                             : (MTLResourceStorageModeShared |
+                                                MTLResourceCPUCacheModeWriteCombined)];
+    gpu_visible_length_ = mirror_length;
+    if (!buffer) {
+      XELOGE("MetalSharedMemory: failed to allocate {} MiB shared buffer",
+             kBufferSize / (1024 * 1024));
+      return false;
+    }
+  }
+  buffer_ = (__bridge_retained void*)buffer;
+  buffer_contents_ = static_cast<uint8_t*>([buffer contents]);
+
+  // Second, independent source for the verdict: re-derived from the buffer
+  // actually installed, not from the attempt record. "It aliases" means the
+  // installed bytes ARE guest RAM -- a claim the mirror allocation can never
+  // satisfy, whatever the attempt believed.
+  zero_copy_observation_.alias_buffer_installed =
+      buffer_contents_ != nullptr &&
+      buffer_contents_ == static_cast<uint8_t*>(memory().TranslatePhysical(0));
+  is_zero_copy_ = zero_copy_observation_.alias_buffer_installed;
+
+  // The observer is armed if and only if the INSTALLED backing aliases guest
+  // RAM -- re-checked here rather than assumed, because the arming above keyed
+  // off the attempt while is_zero_copy_ comes from the independent
+  // re-derivation. If the two disagree, the mirror is what the GPU actually
+  // reads, and an armed observer over a mirror would be alias-only work inside
+  // a control arm. Disarm; the startup line reports the disagreement as
+  // inconsistent_observation, which is the loud half of this pair.
+  if (zero_copy_overlap_.active() && !is_zero_copy_) {
+    zero_copy_overlap_.Shutdown();
+  }
+
+  // One bounded line, and only when the probe was requested: an exact-off run
+  // must produce no zero-copy observation at all.
+  if (zero_copy_observation_.requested) {
+    ZeroCopyStartupReport report =
+        DeriveZeroCopyStartupReport(zero_copy_observation_);
+    XELOGI(
+        "MetalSharedMemory: zero-copy requested, verdict {} "
+        "(precondition {}, device step {})",
+        ZeroCopyStartupReportName(report),
+        ZeroCopyPreconditionName(zero_copy_observation_.precondition),
+        ZeroCopyDeviceStepName(zero_copy_observation_.device_step));
+  }
+
+  InitializeCommon();
+  return true;
+}
+
+void MetalSharedMemory::Shutdown() {
+  ShutdownCommon();
+  // Strictly AFTER ShutdownCommon, which unregisters the physical invalidation
+  // callback: releasing the fixed stamp table while a guest thread could still
+  // enter ObservePhysicalCpuWrite would be a use-after-free. Note the evidence
+  // dies here, so any final report must be taken BEFORE the shared memory is
+  // destroyed (MetalCommandProcessor::ShutdownContext does).
+  zero_copy_overlap_.Shutdown();
+  consumed_page_sub_.clear();
+  consumed_floor_tag_ = 0;
+  max_consumed_tag_ = 0;
+  for (auto& m : consumed_page_mru_) {
+    m = {UINT32_MAX, 0, 0};
+  }
+  if (buffer_) {
+    id<MTLBuffer> released = (__bridge_transfer id<MTLBuffer>)buffer_;
+    (void)released;
+    buffer_ = nullptr;
+    buffer_contents_ = nullptr;
+  }
+  // In alias mode the released buffer never owned the bytes (deallocator nil),
+  // so guest RAM outlives it untouched.
+  is_zero_copy_ = false;
+  zero_copy_observation_ = ZeroCopyObservation();
+}
+
+bool MetalSharedMemory::RequestConsumedRange(uint32_t start, uint32_t length) {
+  if (!length) {
+    return true;
+  }
+  if (pre_consume_range_callback_ &&
+      (!deferred_writebacks_size_ptr_ || *deferred_writebacks_size_ptr_ != 0) &&
+      (!deferred_writebacks_region_mask_ptr_ ||
+       (*deferred_writebacks_region_mask_ptr_ &
+        DeferredWbRegionMask(start, length)) != 0)) {
+    pre_consume_range_callback_(start, length);
+  }
+  // RequestRange uploads only the pages invalidated since their last use; a
+  // hazard flush (see UploadRanges) may run inside.
+  bool result = RequestRange(start, length);
+  // previous work: enrol this range's HOST pages as claimed by the submission being
+  // encoded right now. Two conditions, both load-bearing:
+  //   * `is_zero_copy_` -- mirror mode must not even ASK the provider for a
+  //     submission, because the pre-gate's control arms prove silence by
+  //     counting provider calls, not by reading a counter a mirror run would
+  //     leave at zero either way.
+  //   * `result` -- a failed request served no consumer, so recording one would
+  //     manufacture an enrollment that never happened and make later overlap
+  //     counts unfalsifiable in the loud direction.
+  // This is deliberately the REQUEST seam, so enrollment is conservative: a
+  // draw that later fails still leaves the page claimed. Over-stamping makes
+  // the stop signal too loud, which is the only safe direction for it to err.
+  if (is_zero_copy_ && result) {
+    // The provider is read BEFORE the lock: it runs on this same GPU thread and
+    // only reads the encoding submission counter, so there is nothing for the
+    // lock to order, and holding the callback lock across foreign code would
+    // put an unbounded body inside the guest fault path's critical region.
+    uint64_t submission =
+        overlap_submission_provider_ ? overlap_submission_provider_() : 0;
+    // THE SYNCHRONIZATION EDGE. The stamp is published here and consumed on the
+    // faulting guest thread inside the physical invalidation callback. Relaxed
+    // atomics on the slot alone give no happens-before between the two: a
+    // callback that begins after this enrollment could still legally read the
+    // old zero stamp and classify a genuinely raced page as idle -- silence in
+    // the one direction this pre-gate may not err in.
+    //
+    // Taking the SAME lock the callback dispatcher already holds makes the
+    // order causal. A callback that ran while holding it happened BEFORE this
+    // enrollment and is entitled to see the page idle; a callback that acquires
+    // it after this scope MUST see the stamp. The faulting thread takes no new
+    // lock for this -- it already holds the only one involved -- and still does
+    // just one immutable provider load plus bounded atomics.
+    //
+    // Strictly AFTER RequestRange, which may run a hazard flush (commit + wait)
+    // and takes this region itself: holding it across that would invert nothing
+    // but would park an unbounded GPU wait inside the guest's critical region.
+    // Only the bounded atomic stamp is inside.
+    auto invalidation_lock =
+        memory().LockPhysicalMemoryInvalidationCallbacks();
+    zero_copy_overlap_.StampConsumer(start, length, submission);
+  }
+  return NoteConsumed(start, length, result);
+}
+
+void MetalSharedMemory::MarkConsumedPages(uint32_t start, uint32_t length,
+                                          uint64_t submission) {
+  if (!length) {
+    return;
+  }
+  const uint32_t page_shift = page_size_log2();
+  const uint32_t page_count = uint32_t(kBufferSize >> page_shift);
+  if (XE_UNLIKELY(consumed_page_sub_.empty())) {
+    consumed_page_sub_.assign(page_count, 0);
+  }
+  const uint32_t first = start >> page_shift;
+  const uint64_t end_addr = uint64_t(start) + uint64_t(length) - 1u;
+  const uint32_t last =
+      uint32_t(std::min<uint64_t>(end_addr >> page_shift, page_count - 1u));
+  if (XE_UNLIKELY(first > last)) {
+    return;
+  }
+  const uint64_t tag =
+      submission ? (submission + 1u) : (consumed_floor_tag_ + 1u);
+  for (uint32_t m = 0; m < kConsumedPageMruEntries; ++m) {
+    const ConsumedPageMru& e = consumed_page_mru_[m];
+    if (first >= e.first_page && last <= e.last_page && tag <= e.tag) {
+      return;
+    }
+  }
+  uint64_t* subs = consumed_page_sub_.data();
+  for (uint32_t p = first; p <= last; ++p) {
+    if (subs[p] < tag) {
+      subs[p] = tag;
+    }
+  }
+  if (max_consumed_tag_ < tag) {
+    max_consumed_tag_ = tag;
+  }
+  for (uint32_t m = 0; m < kConsumedPageMruEntries; ++m) {
+    if (consumed_page_mru_[m].first_page == first &&
+        consumed_page_mru_[m].last_page == last) {
+      consumed_page_mru_[m].tag = std::max(consumed_page_mru_[m].tag, tag);
+      return;
+    }
+  }
+  consumed_page_mru_[consumed_page_mru_next_++ & (kConsumedPageMruEntries - 1)] =
+      {first, last, tag};
+}
+
+bool MetalSharedMemory::NoteConsumed(uint32_t start, uint32_t length,
+                                     bool result) {
+  const uint64_t submission =
+      fast_submission_counter_
+          ? (fast_submission_tags_off_ ? 0 : (*fast_submission_counter_ + 1))
+          : (submission_provider_ ? submission_provider_() : 0);
+  MarkConsumedPages(start, length, submission);
+  return result;
+}
+
+bool MetalSharedMemory::SharedMirrorCachedEnabled() {
+  // Default on; XE_METAL_SHARED_MIRROR_CACHED=0 is the exact
+  // rollback to the write-combined unified mirror.
+  static const bool s_enabled = [] {
+    const char* v = std::getenv("XE_METAL_SHARED_MIRROR_CACHED");
+    return !(v && v[0] == '0' && !v[1]);
+  }();
+  return s_enabled;
+}
+
+bool MetalSharedMemory::VfetchRenameEnabled() {
+  // Default on ( gate); XE_METAL_VFETCH_RENAME=0 is the exact
+  // rollback to the staged (pass-ending) hazard upload.
+  static const bool s_enabled = [] {
+    const char* v = std::getenv("XE_METAL_VFETCH_RENAME");
+    return !(v && v[0] == '0' && !v[1]);
+  }();
+  return s_enabled;
+}
+
+bool MetalSharedMemory::RequestVertexFetchRange(uint32_t start, uint32_t length,
+                                                VfetchRename* rename_out) {
+  *rename_out = VfetchRename{};
+  if (!length) {
+    return true;
+  }
+  if (pre_consume_range_callback_ &&
+      (!deferred_writebacks_size_ptr_ || *deferred_writebacks_size_ptr_ != 0) &&
+      (!deferred_writebacks_region_mask_ptr_ ||
+       (*deferred_writebacks_region_mask_ptr_ &
+        DeferredWbRegionMask(start, length)) != 0)) {
+    pre_consume_range_callback_(start, length);
+  }
+  rename_context_ = true;
+  rename_request_start_ = start;
+  rename_request_length_ = length;
+  rename_happened_ = false;
+  bool result = RequestRange(start, length);
+  rename_context_ = false;
+  if (result && rename_happened_) {
+    *rename_out = rename_result_;
+    return true;
+  }
+  if (is_zero_copy_ && result) {
+    uint64_t submission =
+        overlap_submission_provider_ ? overlap_submission_provider_() : 0;
+    auto invalidation_lock =
+        memory().LockPhysicalMemoryInvalidationCallbacks();
+    zero_copy_overlap_.StampConsumer(start, length, submission);
+  }
+  return NoteConsumed(start, length, result);
+}
+
+bool MetalSharedMemory::AllocateRename(uint32_t length,
+                                       uint32_t* arena_offset_out) {
+  const uint64_t completed =
+      completed_submission_provider_ ? completed_submission_provider_() : 0;
+  while (!rename_fences_.empty() &&
+         rename_fences_.front().submission <= completed) {
+    rename_fences_.pop_front();
+  }
+  length = (length + 255u) & ~255u;
+  if (!length || length > kRenameArenaBytes) {
+    return false;
+  }
+  uint32_t start = rename_head_;
+  if (start + length > kRenameArenaBytes) {
+    start = 0;
+  }
+  const uint32_t end = start + length;
+  for (const RenameFence& fence : rename_fences_) {
+    if (start < fence.end && end > fence.start) {
+      return false;  // still in flight: the caller takes the staged route.
+    }
+  }
+  const uint64_t submission = submission_provider_ ? submission_provider_() : 0;
+  if (!rename_fences_.empty() &&
+      rename_fences_.back().submission == submission &&
+      rename_fences_.back().end == start) {
+    rename_fences_.back().end = end;
+  } else {
+    rename_fences_.push_back({start, end, submission});
+  }
+  rename_head_ = end;
+  *arena_offset_out = start;
+  return true;
+}
+
+void MetalSharedMemory::ReleaseConsumedRanges(uint64_t completed_submission) {
+  const uint64_t floor_tag = completed_submission + 1u;
+  if (consumed_floor_tag_ < floor_tag) {
+    consumed_floor_tag_ = floor_tag;
+  }
+  for (auto& m : consumed_page_mru_) {
+    if (m.tag <= consumed_floor_tag_) {
+      m = {UINT32_MAX, 0, 0};
+    }
+  }
+}
+
+ZeroCopyOverlapSnapshot MetalSharedMemory::zero_copy_overlap_snapshot() const {
+  // Same lock as the enrollment and the callback, so what the reporter prints
+  // is one coherent moment instead of counters sampled at different instants
+  // (which could show, say, more classified pages than observed callbacks and
+  // read as a defect in the model). Bounded and allocation-free inside: a
+  // fixed-size struct copy, no logging -- the caller formats after this
+  // returns, never inside the guest fault path's critical region.
+  auto invalidation_lock = memory().LockPhysicalMemoryInvalidationCallbacks();
+  return zero_copy_overlap_.Snapshot();
+}
+
+void MetalSharedMemory::ObservePhysicalCpuWrite(
+    uint32_t physical_address_start, uint32_t length) {
+  // Alias guard (previous work). Exact-off and every fallback arm return here
+  // BEFORE any provider is invoked, so "the control arm did no zero-copy work"
+  // is observable at the provider rather than inferred from an empty counter.
+  if (!is_zero_copy_) {
+    return;
+  }
+  // ONE completed high-water mark for the whole callback, loaded once from the
+  // independent completion source. Sampling it per page would let a submission
+  // complete mid-range and split one physical write across two different
+  // verdicts, so a page could be reported finished only because the loop
+  // reached it late.
+  //
+  // Everything below this line runs on the faulting guest thread WITH the
+  // global critical region already held (PhysicalHeap::TriggerCallbacks walks
+  // the callback list under it), i.e. on the critical path of every guest
+  // fault: one acquire load through an immutable provider, then bounded atomic
+  // work in the observer. No wait, no log, no allocation, NO NEW LOCK, no
+  // command-processor mutation, no other command-processor API.
+  //
+  // The stamps this reads are published under that SAME already-held lock by
+  // RequestConsumedRange, so the ordering is causal rather than hopeful: this
+  // callback either ran before an enrollment (and may see the page idle, which
+  // was true when it ran) or acquired the lock after it (and must see the
+  // stamp). Nothing extra is paid here for that edge -- the lock is already in
+  // hand -- which is why the producer, not the consumer, is the side that had
+  // to change.
+  uint64_t completed_submission = overlap_completed_submission_provider_
+                                      ? overlap_completed_submission_provider_()
+                                      : 0;
+  zero_copy_overlap_.ObserveCpuWrite(physical_address_start, length,
+                                     completed_submission);
+}
+
+void MetalSharedMemory::ClearCache() {
+  // Hazard records name byte ranges consumed by draws in a submission, so
+  // their only purpose is protecting encoded-but-unfinished readers. At the
+  // clear boundary there are none, and ReleaseConsumedRanges (driven by the
+  // pumped completion actions) should already have emptied the set -- which
+  // the caller VERIFIES before calling this, so clearing here cannot erase
+  // the evidence for that check.
+  ResetFrameRanges();
+  SharedMemory::ClearCache();
+}
+
+SharedBufferConvergenceOutcome MetalSharedMemory::ConvergeRangeToRam(
+    uint32_t base, uint32_t length) {
+  SharedBufferConvergenceOutcome outcome;
+  if (!buffer_contents_) {
+    // No backing at all (pre-Initialize / post-Shutdown). Report the factual
+    // disagreement so the caller retains its pending record rather than
+    // retiring bytes that were never published.
+    return outcome;
+  }
+  // Domain checks BEFORE any pointer arithmetic. `base + length` is formed
+  // nowhere below in a way that could wrap: the subtraction is on values
+  // already proven to be in range. A zero length is rejected rather than
+  // silently "succeeding" -- an empty publication that reported converged would
+  // retire a record whose bytes nothing ever moved, and the caller cannot tell
+  // that apart from a real alias skip.
+  if (!length || base >= kBufferSize || length > kBufferSize - base) {
+    return outcome;
+  }
+  uint8_t* destination = static_cast<uint8_t*>(memory().TranslatePhysical(base));
+  if (!destination) {
+    return outcome;
+  }
+  const uint8_t* source = buffer_contents_ + base;
+  if (is_zero_copy_) {
+    // A claimed alias is not evidence. Skipping the copy is licensed only by
+    // the destination BEING the source at this exact range; if the two
+    // disagree, the copy would be a real publication and suppressing it would
+    // silently lose the export, so this fails and the caller retries.
+    if (!ZeroCopySelfCopyIsProven(is_zero_copy_, destination, source)) {
+      return outcome;
+    }
+    outcome.alias_skipped = true;
+    outcome.bytes_copied = 0;  // proven self-copy: no byte moved.
+    outcome.converged = true;
+    return outcome;
+  }
+  std::memcpy(destination, source, length);
+  outcome.bytes_copied = length;  // recorded AT the copy that moved them.
+  outcome.converged = true;
+  return outcome;
+}
+
+SharedBufferConvergenceOutcome MetalSharedMemory::ConvergeChangedWordsToRam(
+    uint32_t base, uint32_t length, const uint8_t* pre_image) {
+  if (!pre_image || is_zero_copy_) {
+    return ConvergeRangeToRam(base, length);
+  }
+  SharedBufferConvergenceOutcome outcome;
+  if (!buffer_contents_ || !length || base >= kBufferSize ||
+      length > kBufferSize - base) {
+    return outcome;
+  }
+  uint8_t* destination = static_cast<uint8_t*>(memory().TranslatePhysical(base));
+  if (!destination) {
+    return outcome;
+  }
+  outcome.bytes_copied = metal::CopyChangedWords(
+      destination, buffer_contents_ + base, pre_image, length);
+  outcome.converged = true;
+  return outcome;
+}
+
+void MetalSharedMemory::WriteTraceInitialState(TraceWriter& trace_writer) {
+  PrepareForTraceDownload();
+  for (const auto& range : trace_download_ranges()) {
+    trace_writer.WriteMemoryRead(range.first, range.second);
+  }
+  ReleaseTraceDownloadRanges();
+}
+
+bool MetalSharedMemory::UploadRanges(
+    const std::pair<uint32_t, uint32_t>* upload_page_ranges,
+    uint32_t num_upload_ranges) {
+  if (!num_upload_ranges) {
+    return true;
+  }
+  if (!buffer_contents_) {
+    return false;
+  }
+  // Only invalidated pages reach here, so any overlap with a range a draw in
+  // the open frame command buffer consumed is a genuine intra-frame rewrite:
+  // flush (commit + wait) BEFORE the new bytes land so those draws read the
+  // old data. The callback also resets consumed_ranges_.
+  bool hazard = false;
+  // True when the overlapping consumer is in the OPEN command buffer: the
+  // staged path must commit it first so the blit orders after it. An
+  // overlap with an already-committed (in-flight) submission, or with an
+  // earlier staged blit, needs no commit: the blit encoded into the open
+  // buffer already executes after them.
+  bool hazard_in_open_buffer = false;
+  uint32_t hazard_upload_start = 0, hazard_upload_end = 0;
+  uint32_t hazard_consumed_start = 0, hazard_consumed_end = 0;
+  const uint64_t open_submission =
+      submission_provider_ ? submission_provider_() : 0;
+  // Experiment (XE_METAL_FLUSH_ALL_UPLOADS): flush before ANY mid-frame
+  // invalidating upload once a draw has consumed shared memory this frame,
+  // ignoring the overlap test. Over-approximates per-draw serialization for the
+  // shared-memory path (no arena coupling) — an in-agent A/B for whether the
+  // stipple is shared-memory upload staleness at all.
+  static const bool s_flush_all =
+      std::getenv("XE_METAL_FLUSH_ALL_UPLOADS") != nullptr;
+  const bool any_consumed = max_consumed_tag_ > consumed_floor_tag_;
+  if (s_flush_all && any_consumed) {
+    hazard = true;
+    hazard_in_open_buffer = true;
+  }
+  if (any_consumed && !consumed_page_sub_.empty()) {
+    const uint64_t* subs = consumed_page_sub_.data();
+    const uint32_t max_pages = uint32_t(consumed_page_sub_.size());
+    const uint32_t page_shift = page_size_log2();
+    const uint64_t open_tag = open_submission + 1u;
+    for (uint32_t i = 0; i < num_upload_ranges && !hazard_in_open_buffer; ++i) {
+      const uint32_t first_page = upload_page_ranges[i].first;
+      const uint32_t count = upload_page_ranges[i].second;
+      const uint32_t end_page = std::min(first_page + count, max_pages);
+      for (uint32_t p = first_page; p < end_page; ++p) {
+        const uint64_t tag = subs[p];
+        if (tag > consumed_floor_tag_) {
+          if (!hazard) {
+            hazard = true;
+            hazard_upload_start = first_page << page_shift;
+            hazard_upload_end = (first_page + count) << page_shift;
+            hazard_consumed_start = p << page_shift;
+            hazard_consumed_end = (p + 1u) << page_shift;
+          }
+          if (!open_submission || tag >= open_tag) {
+            hazard_in_open_buffer = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  // XE_METAL_HAZARD_STAGED=0 restores the commit + wait for every hazard.
+  static const bool s_hazard_staged = [] {
+    const char* v = std::getenv("XE_METAL_HAZARD_STAGED");
+    return !(v && v[0] == '0' && !v[1]);
+  }();
+  bool staged = false;
+  if (hazard) {
+    static uint32_t s_hazard_flushes = 0;
+    const bool can_stage = s_hazard_staged && open_submission &&
+                           staged_upload_callback_ && hazard_commit_callback_;
+    if (s_hazard_flushes++ < 24 || (s_hazard_flushes & 1023) == 0) {
+      XELOGI(
+          "MetalSharedMemory: intra-frame rewrite hazard #{} ({}) upload "
+          "{:08X}-{:08X} over consumed {:08X}-{:08X} ({} consumed ranges, "
+          "open={})",
+          s_hazard_flushes,
+          can_stage ? (hazard_in_open_buffer ? "commit+stage" : "stage")
+                    : "flush+wait",
+          hazard_upload_start, hazard_upload_end, hazard_consumed_start,
+          hazard_consumed_end, consumed_range_count(),
+          hazard_in_open_buffer ? 1 : 0);
+    }
+    if (rename_context_ && !is_zero_copy_ && gpu_visible_length_ > kBufferSize &&
+        rename_request_length_) {
+      uint32_t arena_offset = 0;
+      const void* source = memory().TranslatePhysical(rename_request_start_);
+      // Guest RAM is the source of the copy, so a range holding GPU output
+      // that only the mirror has (a pending resolve writeback or memexport
+      // not yet published to RAM: JC2's memexport-fed vertex buffers) must
+      // not be renamed; the ordinary path orders the draw after its producer.
+      bool gpu_current_overlap = false;
+      if (gpu_current_span_provider_) {
+        std::vector<std::pair<uint32_t, uint32_t>> spans;
+        gpu_current_span_provider_(rename_request_start_,
+                                   rename_request_length_, &spans);
+        gpu_current_overlap = !spans.empty();
+      }
+      if (!gpu_current_overlap && source &&
+          AllocateRename(rename_request_length_, &arena_offset)) {
+        std::memcpy(buffer_contents_ + kBufferSize + arena_offset, source,
+                    rename_request_length_);
+        rename_result_ = {rename_request_start_, rename_request_length_,
+                          kBufferSize + arena_offset};
+        rename_happened_ = true;
+        ++vfetch_renames_;
+        vfetch_rename_bytes_ += rename_request_length_;
+        static uint32_t s_rename_logs = 0;
+        if (s_rename_logs++ < 8) {
+          XELOGI("MetalSharedMemory: vfetch rename #{} {:08X}+{:X} -> arena+{:X} "
+                 "(hazard over {:08X}-{:08X})",
+                 vfetch_renames_, rename_request_start_, rename_request_length_,
+                 arena_offset, hazard_consumed_start, hazard_consumed_end);
+        }
+        // The mirror's pages stay invalid: nothing was uploaded for them.
+        return true;
+      }
+      ++vfetch_rename_refusals_;
+    }
+    if (can_stage) {
+      if (hazard_in_open_buffer) {
+        hazard_commit_callback_();
+      }
+      staged = true;
+    } else if (hazard_flush_callback_) {
+      ++hazard_waits_;
+      hazard_flush_callback_();
+    }
+  }
+  for (uint32_t i = 0; i < num_upload_ranges; ++i) {
+    uint32_t upload_start = upload_page_ranges[i].first << page_size_log2();
+    uint32_t upload_length = upload_page_ranges[i].second << page_size_log2();
+    if (!upload_length) {
+      continue;
+    }
+    // Guest-unallocated pages : games draw from physical pages
+    // the guest heap has released or never allocated — the hardware just
+    // reads whatever is there, and xenia's BaseHeap::Release notes the same.
+    // The shared refusal (also in the reference's D3D12 UploadRanges) exists
+    // to keep the host memcpy off pages that were host-protected, which only
+    // happens with --protect_on_release. So: refuse only when the host page
+    // could actually be unreadable; otherwise upload the bytes as hardware
+    // would read them. Dishonored (425307E3) dropped 4-45 draws per frame
+    // this way (polygons flashing in and out); Forza Horizon 1/2, Batman AA
+    // and Gears 2 dropped a few per frame. XE_METAL_STRICT_UPLOAD_RANGE=1
+    // restores the unconditional refusal; --gpu_allow_invalid_upload_range
+    // still forces the upload even with protect_on_release.
+    static const bool s_strict_upload_range =
+        std::getenv("XE_METAL_STRICT_UPLOAD_RANGE") != nullptr;
+    if (!cvars::gpu_allow_invalid_upload_range) {
+      uint32_t last_page_start =
+          upload_start + upload_length - (1u << page_size_log2());
+      if (memory().GetPhysicalHeap()->QueryRangeAccess(
+              upload_start, upload_start) == xe::memory::PageAccess::kNoAccess ||
+          memory().GetPhysicalHeap()->QueryRangeAccess(
+              last_page_start, last_page_start) ==
+              xe::memory::PageAccess::kNoAccess) {
+        if (s_strict_upload_range || cvars::protect_on_release) {
+          XELOGE("MetalSharedMemory: invalid upload range {:08X}+{:X}",
+                 upload_start, upload_length);
+          return false;
+        }
+        static uint32_t s_unallocated_log = 0;
+        if (s_unallocated_log < 32) {
+          ++s_unallocated_log;
+          XELOGW(
+              "MetalSharedMemory: uploading guest-unallocated range "
+              "{:08X}+{:X} (host-readable; hardware reads freed memory)",
+              upload_start, upload_length);
+        }
+      }
+    }
+    // Validate BEFORE the memcpy so a CPU write racing the copy re-invalidates
+    // the pages rather than being lost (base-class contract). Alias mode does
+    // not change this: the pages are equally "no longer owed an upload", and
+    // moving the validation inside the copy branch would leave alias mode
+    // re-walking the same pages forever.
+    MakeRangeValid(upload_start, upload_length, false);
+    // The ONLY alias-mode difference (previous work). The CPU already wrote these
+    // bytes into the backing the GPU reads, so the copy below would have
+    // identical source and destination -- undefined as a memcpy and pointless
+    // as work. Validity above and trace recording below are deliberately
+    // OUTSIDE this branch: neither is a copy, and both are still owed.
+    if (is_zero_copy_) {
+      upload_bytes_aliased_ =
+          SaturatingAdd(upload_bytes_aliased_, upload_length);
+    } else {
+      // Clobber hunt (reopen 3.1, XE_METAL_UPLOAD_WATCH=<hex base>): name
+      // every upload that copies guest RAM over a watched buffer range —
+      // the confirmed mechanism that destroys GPU-current resolve content.
+      const uint64_t s_upload_watch = metal::GetMetalEnvFlags().upload_watch;
+      if (s_upload_watch &&
+          upload_start < s_upload_watch + SharedMemory::UploadWatchLength() &&
+          upload_start + upload_length > s_upload_watch) {
+        uint32_t wpage = uint32_t(s_upload_watch) >> page_size_log2();
+        XELOGW(
+            "MetalUploadWatch CLOBBER upload {:08X}+{:X} overlaps watch "
+            "{:08X} (watch page {:X}: valid={} gpu_written={})",
+            upload_start, upload_length, uint64_t(s_upload_watch), wpage,
+            IsPageValid(wpage), IsPageGpuWritten(wpage));
+      }
+      // Pieces of this upload that are NOT pending GPU-current spans: those
+      // bytes are the GPU's newest and RAM is stale for them (straddler
+      // fix, see SetGpuCurrentSpanProvider).
+      std::vector<std::pair<uint32_t, uint32_t>> pieces;
+      {
+        std::vector<std::pair<uint32_t, uint32_t>> spans;
+        if (gpu_current_span_provider_) {
+          gpu_current_span_provider_(upload_start, upload_length, &spans);
+        }
+        std::sort(spans.begin(), spans.end());
+        uint32_t cursor = upload_start;
+        const uint32_t upload_end = upload_start + upload_length;
+        for (const auto& span : spans) {
+          uint32_t s0 = std::max(span.first, upload_start);
+          uint32_t s1 = std::min(span.first + span.second, upload_end);
+          if (s0 >= s1) {
+            continue;
+          }
+          if (s0 > cursor) {
+            pieces.emplace_back(cursor, s0 - cursor);
+          }
+          cursor = std::max(cursor, s1);
+        }
+        if (cursor < upload_end) {
+          pieces.emplace_back(cursor, upload_end - cursor);
+        }
+        uint64_t skipped = upload_length;
+        for (const auto& piece : pieces) {
+          skipped -= piece.second;
+        }
+        upload_bytes_skipped_gpu_current_ =
+            SaturatingAdd(upload_bytes_skipped_gpu_current_, skipped);
+        static uint32_t s_skip_logs = 0;
+        if (skipped && s_skip_logs++ < 16) {
+          XELOGI(
+              "MetalSharedMemory: upload {:08X}+{:X} skips {} GPU-current "
+              "bytes in {} span(s)",
+              upload_start, upload_length, skipped, spans.size());
+        }
+        // XE_METAL_LINEAGE=<base hex>: every upload covering the watched base
+        // reports whether it copies the base's bytes (RAM over the buffer) or
+        // skips them as a pending GPU-current span, with both words.
+        const uint32_t s_lineage_base = metal::GetMetalEnvFlags().lineage_base;
+        if (s_lineage_base && s_lineage_base >= upload_start &&
+            s_lineage_base < upload_start + upload_length) {
+          bool copies_base = false;
+          for (const auto& piece : pieces) {
+            if (s_lineage_base >= piece.first &&
+                s_lineage_base < piece.first + piece.second) {
+              copies_base = true;
+            }
+          }
+          uint32_t ram_word = 0, buf_word = 0;
+          std::memcpy(&ram_word, memory().TranslatePhysical(s_lineage_base),
+                      sizeof(ram_word));
+          std::memcpy(&buf_word, buffer_contents_ + s_lineage_base,
+                      sizeof(buf_word));
+          XELOGW(
+              "MetalLineage UPLOAD base={:08X} upload={:08X}+{:X} "
+              "copies_base={} skipped={} spans={} staged={} ram={:08X} "
+              "buf_before={:08X}",
+              s_lineage_base, upload_start, upload_length, copies_base,
+              skipped, spans.size(), staged, ram_word, buf_word);
+        }
+      }
+      for (const auto& piece : pieces) {
+        const uint32_t piece_start = piece.first;
+        const uint32_t piece_length = piece.second;
+        bool copied_direct = true;
+        if (staged) {
+          uint64_t blit_submission =
+              staged_upload_callback_(piece_start, piece_length);
+          if (blit_submission) {
+            // The blit's target is consumed by its submission: a later
+            // direct memcpy over it before the blit executes would be undone
+            // by the blit, so it must stage too (the overlap test sees it).
+            MarkConsumedPages(piece_start, piece_length, blit_submission);
+            // Side-command-buffer texture loads must not read these pages
+            // before the blit runs (AnyStagedUploadPending). Entries of
+            // earlier, committed submissions are dropped as we go.
+            staged_open_.erase(
+                std::remove_if(staged_open_.begin(), staged_open_.end(),
+                               [&](const StagedRange& s) {
+                                 return s.submission < blit_submission;
+                               }),
+                staged_open_.end());
+            staged_open_.push_back(StagedRange{
+                piece_start, piece_start + piece_length, blit_submission});
+            ++staged_uploads_;
+            staged_upload_bytes_ =
+                SaturatingAdd(staged_upload_bytes_, piece_length);
+            copied_direct = false;
+          } else if (hazard_flush_callback_) {
+            // Could not stage: the historical commit + wait, then the memcpy.
+            ++hazard_waits_;
+            hazard_flush_callback_();
+            staged = false;
+          }
+        }
+        if (copied_direct) {
+          std::memcpy(buffer_contents_ + piece_start,
+                      memory().TranslatePhysical(piece_start), piece_length);
+        }
+      }
+      // Counted AT the copy, so the number is what moved, not what the mode
+      // predicts would move.
+      upload_bytes_copied_ =
+          SaturatingAdd(upload_bytes_copied_, upload_length);
+    }
+    // Frame-trace recording: the uploaded source bytes are exactly what a
+    // replay must restore before this range's consumers run. No-op unless a
+    // trace file is open.
+    if (trace_writer_) {
+      // Publish pending GPU-current bytes in this range to RAM first: the
+      // record must hold what the GPU consumes, not the stale RAM behind an
+      // unpublished resolve (see SetTracePublishCallback).
+      if (trace_publish_callback_) {
+        trace_publish_callback_(upload_start, upload_length);
+      }
+      trace_writer_->WriteMemoryRead(upload_start, upload_length);
+    }
+  }
+  return true;
+}
+
+}  // namespace metal
+}  // namespace gpu
+}  // namespace xe

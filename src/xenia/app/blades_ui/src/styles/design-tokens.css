@@ -1,0 +1,33 @@
+/* Generated from design/tokens.json by tools/design/generate.mjs. */
+/* Do not edit by hand: run pnpm run gen:design. */
+:root {
+  --xn-color-bg: #101010;
+  --xn-color-bg-deep: #080808;
+  --xn-color-surface: #242424;
+  --xn-color-surface-raised: #2e2e2e;
+  --xn-color-glass: rgb(28 28 28 / 0.82);
+  --xn-color-border: rgb(255 255 255 / 0.1);
+  --xn-color-border-strong: rgb(255 255 255 / 0.18);
+  --xn-color-text: #ffffff;
+  --xn-color-text-muted: #b9b9b9;
+  --xn-color-text-dim: #858585;
+  --xn-color-green: #107c10;
+  --xn-color-green-bright: #52b043;
+  --xn-color-focus: #58b94a;
+  --xn-color-focus-glow: rgb(82 176 67 / 0.4);
+  --xn-color-selection: rgb(82 176 67 / 0.14);
+  --xn-color-danger: #e81123;
+  --xn-color-controller-a: #5fbf46;
+  --xn-color-controller-b: #d94a40;
+  --xn-color-controller-x: #3b7ddd;
+  --xn-color-controller-y: #d2a51d;
+  --xn-font-ui: Selawik;
+  --xn-font-data: Michroma;
+  --xn-radius-sm: 8px;
+  --xn-radius-md: 12px;
+  --xn-radius-lg: 18px;
+  --xn-radius-pill: 999px;
+  --xn-motion-fast: 140ms;
+  --xn-motion-normal: 220ms;
+  --xn-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}

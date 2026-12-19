@@ -1,0 +1,167 @@
+name: Release macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and publish (for example xennative-1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish arm64 release
+    # GitHub's macos-15 hosted runner is Apple silicon (arm64).
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Resolve release tag, notes and signing secret
+        id: release
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag || github.ref_name }}"
+          case "$TAG" in
+            xennative-*) ;;
+            *) echo "::error::Release tag must start with xennative- (got: $TAG)"; exit 1 ;;
+          esac
+          VERSION="${TAG#xennative-}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag must be xennative-<MAJOR>.<MINOR>.<PATCH> (got: $TAG)"
+            exit 1
+          fi
+          NOTES="docs/releases/${VERSION}.md"
+          test -f "$NOTES" || {
+            echo "::error::Missing release notes $NOTES for tag $TAG"
+            exit 1
+          }
+          test -n "${SPARKLE_ED_KEY:-}" || {
+            echo "::error::Missing SPARKLE_ED_KEY repository secret (exported Sparkle EdDSA private key)"
+            exit 1
+          }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "notes=$NOTES" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch Discord Social SDK
+        env:
+          DISCORD_SDK_REPO: ${{ secrets.DISCORD_SDK_REPO }}
+          DISCORD_SDK_DEPLOY_KEY: ${{ secrets.DISCORD_SDK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$DISCORD_SDK_REPO" || { echo "::error::Missing DISCORD_SDK_REPO secret"; exit 1; }
+          test -n "$DISCORD_SDK_DEPLOY_KEY" || { echo "::error::Missing DISCORD_SDK_DEPLOY_KEY secret"; exit 1; }
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/discord-sdk-key"
+          printf '%s\n' "$DISCORD_SDK_DEPLOY_KEY" > "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          SDK_REPO_DIR="$RUNNER_TEMP/discord-sdk-repo"
+          rm -rf "$SDK_REPO_DIR"
+          GIT_SSH_COMMAND="ssh -i $KEY_FILE -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --depth 1 --branch main "$DISCORD_SDK_REPO" "$SDK_REPO_DIR"
+          rm -rf third_party/discord_social_sdk
+          mkdir -p third_party/discord_social_sdk
+          unzip -q "$SDK_REPO_DIR/sdk/discord_social_sdk_macos.zip" -d third_party/discord_social_sdk
+          test -f third_party/discord_social_sdk/include/discordpp.h
+          test -f third_party/discord_social_sdk/lib/release/libdiscord_partner_sdk.dylib
+          echo "Discord Social SDK $(cat third_party/discord_social_sdk/VERSION)"
+
+      - name: Install build dependencies
+        run: brew install cmake ninja python
+
+      - name: Configure and generate version
+        run: |
+          cmake --preset default
+          python3 tools/build/generate_version_header.py \
+            --source-root . --output build/version.h
+
+      - name: Build app
+        run: cmake --build build --config Release --target xenia-app -j "$(sysctl -n hw.ncpu)"
+
+      - name: Package release (ad-hoc, with Sparkle updates)
+        run: |
+          set -euo pipefail
+          tools/build/package_mac.sh \
+            --config Release --adhoc --channel release \
+            --version "${{ steps.release.outputs.version }}"
+
+      - name: Verify bundle
+        run: |
+          set -euo pipefail
+          APP="build/dist/XenNative.app"
+          VERSION="${{ steps.release.outputs.version }}"
+          test "$(lipo -archs "$APP/Contents/MacOS/XenNative")" = "arm64"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :XNBuildChannel' "$APP/Contents/Info.plist")" = "release"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$APP/Contents/Info.plist")" = "https://github.com/YanxReal/XenNative/releases/latest/download/appcast.xml"
+          test -f "$APP/Contents/Frameworks/libdiscord_partner_sdk.dylib"
+          test -d "$APP/Contents/Frameworks/Sparkle.framework"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Prepare release assets and signed appcast
+        env:
+          SPARKLE_ED_KEY: ${{ secrets.SPARKLE_ED_KEY }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.release.outputs.version }}"
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          mkdir -p "$RELEASE_DIR"
+          cp build/dist/XenNative.dmg "$RELEASE_DIR/XenNative-${VERSION}.dmg"
+          (
+            cd "$RELEASE_DIR"
+            shasum -a 256 "XenNative-${VERSION}.dmg" > "XenNative-${VERSION}.dmg.sha256"
+          )
+          python3 tools/build/release_notes.py \
+            --sponsors sponsors.md \
+            --base "docs/releases/${VERSION}.md" \
+            --out "$RELEASE_DIR/XenNative-${VERSION}.md"
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/sparkle-ed-key"
+          printf '%s' "${SPARKLE_ED_KEY}" > "$KEY_FILE"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          SPARKLE_ED_KEY_FILE="$KEY_FILE" \
+            tools/build/sparkle_appcast.sh "$RELEASE_DIR"
+          rm -f "$KEY_FILE"
+          trap - EXIT
+          ls -lh "$RELEASE_DIR"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.release.outputs.tag }}"
+          VERSION="${{ steps.release.outputs.version }}"
+          NOTES="$RUNNER_TEMP/release/XenNative-${VERSION}.md"
+          RELEASE_DIR="$RUNNER_TEMP/release"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "XenNative $VERSION" --notes-file "$NOTES"
+          else
+            gh release create "$TAG" --title "XenNative $VERSION" --notes-file "$NOTES" --verify-tag
+          fi
+          gh release upload "$TAG" \
+            "$RELEASE_DIR/XenNative-${VERSION}.dmg" \
+            "$RELEASE_DIR/XenNative-${VERSION}.dmg.sha256" \
+            "$RELEASE_DIR/appcast.xml" \
+            --clobber
+          gh release view "$TAG" \
+            --json url,isDraft,isPrerelease,assets \
+            --jq '{url, isDraft, isPrerelease, assets: [.assets[].name]}'

@@ -1,0 +1,8 @@
+# XenNative built-in per-title config: Gears of War: Judgment (4D530A26).
+# Some of the title's draws export data to memory from vertex shaders that
+# also rasterize (geometry-emulated draws), and later frames read it back.
+# With those exports dropped (the default, for their cost elsewhere) gameplay
+# renders bleached and inverted, with striped bars and noise-covered
+# characters; with them routed it renders correctly at the same 30 fps.
+[GPU]
+metal_memexport_raster = true

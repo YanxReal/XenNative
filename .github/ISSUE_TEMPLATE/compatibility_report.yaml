@@ -1,0 +1,96 @@
+name: Test result or compatibility report
+description: Share whether a game works, regressed, or does not boot on your Mac.
+labels: compatibility
+body:
+  - id: intro
+    type: markdown
+    attributes:
+      value: |
+        Thank you for testing XenNative. Read the
+        [testing guide](https://github.com/YanxReal/XenNative/blob/main/docs/testing.md)
+        before reporting. Never attach game files, encryption keys or saves.
+  - id: game
+    type: input
+    attributes:
+      label: Game
+      description: The game's name.
+    validations:
+      required: true
+  - id: title_id
+    type: input
+    attributes:
+      label: Title ID
+      description: Optional, for example 4D5307E6.
+  - id: result
+    type: dropdown
+    attributes:
+      label: Result
+      options:
+        - Works
+        - Works with issues
+        - Regression (worked in an earlier version)
+        - Does not boot
+        - Does not start
+    validations:
+      required: true
+  - id: details
+    type: textarea
+    attributes:
+      label: What happened
+      description: Steps, what you saw and any error or crash details.
+    validations:
+      required: true
+  - id: version
+    type: input
+    attributes:
+      label: XenNative version and build
+      description: From Settings → About XenNative.
+    validations:
+      required: true
+  - id: channel
+    type: dropdown
+    attributes:
+      label: Update channel
+      options:
+        - Stable
+        - Development
+    validations:
+      required: true
+  - id: mac
+    type: input
+    attributes:
+      label: Mac model
+      description: For example "Mac mini M4" or "MacBook Pro M1 Max".
+    validations:
+      required: true
+  - id: macos
+    type: input
+    attributes:
+      label: macOS version
+      description: For example "macOS 26.1".
+    validations:
+      required: true
+  - id: renderer
+    type: dropdown
+    attributes:
+      label: Renderer
+      options:
+        - Metal
+    validations:
+      required: true
+  - id: settings
+    type: textarea
+    attributes:
+      label: Settings and setup
+      description: Resolution scale, upscaler, controller, System Link setup or per-game changes.
+  - id: log
+    type: textarea
+    attributes:
+      label: Log and diagnostics
+      description: Attach `~/XenNative/logs/xenia.log` or the diagnostic bundle from the testing guide.
+  - id: credit
+    type: checkboxes
+    attributes:
+      label: Credit
+      options:
+        - label: Credit my GitHub handle in CONTRIBUTORS.md
