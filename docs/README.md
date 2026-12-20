@@ -60,6 +60,7 @@ Documentation:
 | `translating.md` | Translating the dashboard and the menus |
 | `release-history.md`, `releases/` | Release history and per-release notes, one file per build |
 | `index.html` | Project website for GitHub Pages (single route, English and Spanish via `site/i18n.js`) |
+| `llms.txt`, `robots.txt` | Website AI context file and crawler permissions served from the site root |
 | `site/` | Website translations, stylesheet, script, fonts and icons |
 | `images/` | Screenshots used by the README, the docs and the website |
 | `game_configs/` | Built-in per-game settings, copied into the app by the build |

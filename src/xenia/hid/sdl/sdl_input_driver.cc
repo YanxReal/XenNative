@@ -28,7 +28,6 @@
 #include "xenia/ui/window.h"
 #include "xenia/ui/windowed_app_context.h"
 
-// TODO(joellinn) make this path relative to the config folder.
 DEFINE_path(mappings_file, "gamecontrollerdb.txt",
             "Filename of a database with custom game controller mappings.",
             "SDL");
@@ -36,6 +35,11 @@ DEFINE_path(mappings_file, "gamecontrollerdb.txt",
 namespace xe {
 namespace hid {
 namespace sdl {
+
+namespace {
+std::filesystem::path UserMappingPath();
+std::filesystem::path LegacyUserMappingPath();
+}  // namespace
 
 SDLInputDriver::SDLInputDriver(xe::ui::Window* window, size_t window_z_order)
     : InputDriver(window, window_z_order),
@@ -141,16 +145,41 @@ void SDLInputDriver::LoadGameControllerDB() {
     return;
   }
 
-  // Resolve the mappings file. A relative path historically resolved only
-  // against the current working directory, which breaks when launched as a
-  // macOS .app bundle (the CWD is not the bundle). Try, in order: the path as
-  // given (CWD, legacy behavior), next to the executable, and on macOS the
-  // .app's Resources directory. This is a strict superset of the old behavior,
-  // so CLI usage is unchanged. If none resolve, SDL's built-in database (which
+  // Resolve the mappings file. User remaps live in the XenNative data folder
+  // (~/XenNative by default, or the moved data folder), so they survive app
+  // updates and read-only bundles. Older builds wrote them next to the
+  // executable; migrate that file on first launch. Fall back to the path as
+  // given (CWD, legacy CLI behavior), next to the executable, and on macOS the
+  // .app's Resources directory. If none resolve, SDL's built-in database (which
   // already covers mainstream Xbox/PlayStation pads) remains in effect.
   std::filesystem::path mappings_path = cvars::mappings_file;
   if (mappings_path.is_relative()) {
+    const std::filesystem::path user_path = UserMappingPath();
+    const std::filesystem::path legacy_path = LegacyUserMappingPath();
+    std::error_code ec;
+    if (!std::filesystem::exists(user_path, ec) && !legacy_path.empty() &&
+        std::filesystem::is_regular_file(legacy_path, ec)) {
+      ec.clear();
+      if (!user_path.parent_path().empty()) {
+        std::filesystem::create_directories(user_path.parent_path(), ec);
+      }
+      if (ec) {
+        XELOGW("SDL GameControllerDB: could not create {}: {}",
+               xe::path_to_utf8(user_path.parent_path()), ec.message());
+      } else if (std::filesystem::copy_file(
+                     legacy_path, user_path,
+                     std::filesystem::copy_options::overwrite_existing, ec)) {
+        XELOGI("SDL GameControllerDB: migrated {} to {}",
+               xe::path_to_utf8(legacy_path), xe::path_to_utf8(user_path));
+      } else {
+        XELOGW("SDL GameControllerDB: could not migrate {} to {}: {}",
+               xe::path_to_utf8(legacy_path), xe::path_to_utf8(user_path),
+               ec.message());
+      }
+    }
+
     std::vector<std::filesystem::path> candidates;
+    candidates.push_back(user_path);
     candidates.push_back(mappings_path);  // CWD-relative (legacy behavior)
     const std::filesystem::path exe_folder =
         xe::filesystem::GetExecutableFolder();
@@ -164,7 +193,8 @@ void SDLInputDriver::LoadGameControllerDB() {
 #endif  // XE_PLATFORM_MAC
     }
     for (const auto& candidate : candidates) {
-      if (std::filesystem::exists(candidate)) {
+      ec.clear();
+      if (std::filesystem::exists(candidate, ec)) {
         mappings_path = candidate;
         break;
       }
@@ -564,23 +594,49 @@ std::string BuildMapping(
   return out;
 }
 
-// Writable user controller-DB path: the mappings_file basename next to the
-// executable (writable for the bare macOS build; a .app would need a config
-// dir). The harden-macos-controller-input read path resolves this on launch.
+// Writable user controller-DB path: the mappings_file basename in the XenNative
+// data folder (~/XenNative by default, or the moved data folder), so remaps
+// survive app updates, relocations and read-only app bundles.
 std::filesystem::path UserMappingPath() {
   std::filesystem::path name =
       std::filesystem::path(cvars::mappings_file).filename();
   if (name.empty()) {
     name = "gamecontrollerdb.txt";
   }
-  std::filesystem::path folder = xe::filesystem::GetExecutableFolder();
+#if XE_PLATFORM_MAC
+  std::filesystem::path folder = xe::filesystem::GetMacStorageFolder();
+#else
+  std::filesystem::path folder =
+      xe::filesystem::GetUserFolder() / "XenNative";
+#endif
   return folder.empty() ? name : folder / name;
+}
+
+// Legacy location written by XenNative 1.0.0 and earlier: next to the
+// executable (inside XenNative.app/Contents/MacOS for the packaged app).
+std::filesystem::path LegacyUserMappingPath() {
+  std::filesystem::path name =
+      std::filesystem::path(cvars::mappings_file).filename();
+  if (name.empty()) {
+    name = "gamecontrollerdb.txt";
+  }
+  std::filesystem::path folder = xe::filesystem::GetExecutableFolder();
+  return folder.empty() ? std::filesystem::path() : folder / name;
 }
 
 // Replace (mapping != nullptr) or remove (nullptr) the line for `guid` in the
 // user controller DB, creating the file if needed.
 void WriteUserMapping(const std::string& guid, const std::string* mapping) {
   const std::filesystem::path path = UserMappingPath();
+  std::error_code ec;
+  if (!path.parent_path().empty()) {
+    std::filesystem::create_directories(path.parent_path(), ec);
+    if (ec) {
+      XELOGW("SDL GameControllerDB: could not create {}: {}",
+             xe::path_to_utf8(path.parent_path()), ec.message());
+      return;
+    }
+  }
   std::vector<std::string> lines;
   {
     std::ifstream in(path);
@@ -595,7 +651,8 @@ void WriteUserMapping(const std::string& guid, const std::string* mapping) {
       continue;
     }
     size_t comma = line.find(',');
-    std::string line_guid = comma == std::string::npos ? line : line.substr(0, comma);
+    std::string line_guid =
+        comma == std::string::npos ? line : line.substr(0, comma);
     if (line_guid == guid) {
       line = mapping ? *mapping : std::string();
       replaced = true;
@@ -607,8 +664,16 @@ void WriteUserMapping(const std::string& guid, const std::string* mapping) {
     lines.push_back(*mapping);
   }
   std::ofstream out(path, std::ios::trunc);
+  if (!out) {
+    XELOGW("SDL GameControllerDB: could not write {}", xe::path_to_utf8(path));
+    return;
+  }
   for (const auto& line : lines) {
     out << line << "\n";
+  }
+  out.close();
+  if (!out) {
+    XELOGW("SDL GameControllerDB: failed writing {}", xe::path_to_utf8(path));
   }
 }
 }  // namespace

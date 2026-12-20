@@ -5,7 +5,22 @@ notes kept in the repository.
 
 | Release | Date | Highlights |
 | --- | --- | --- |
+| [1.0.1](releases/1.0.1.md) | December 19, 2026 | Patch release: controller button mappings move into the XenNative data folder and survive app updates; controller navigation brings the dashboard forward so the selection ring is always visible. |
 | [1.0.0](releases/1.0.0.md) | December 19, 2026 | First public release: a native Metal emulator for Apple silicon Macs with an Xbox-style dashboard, game library, higher internal resolutions, System Link, microphone input and controller setup. |
+
+## XenNative 1.0.1
+
+XenNative 1.0.1 is a patch release for 1.0.0. Controller button mappings are
+now stored in `gamecontrollerdb.txt` inside the XenNative data folder
+(`~/XenNative` by default, or the moved data folder) instead of inside the app
+bundle, so they survive relaunches, app updates and replacing the app. Existing
+mappings next to the executable are imported on first launch. Controller
+navigation also brings the window and dashboard web view forward so the
+selected item stays visible across the whole UI when another app was active.
+The emulator, dashboard and all other 1.0.0 features are otherwise unchanged.
+
+Read the [XenNative 1.0.1 release notes](releases/1.0.1.md) for the full
+summary.
 
 ## XenNative 1.0.0
 

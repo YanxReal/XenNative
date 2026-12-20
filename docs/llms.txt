@@ -1,0 +1,18 @@
+# XenNative
+
+> XenNative is a free, open-source Xbox 360 emulator for macOS, built natively for Apple silicon with a Metal renderer. It is a macOS fork of Xenia Canary with additional fixes, featuring an Xbox-style dashboard, achievements and Gamerscore, DLC and title update support, Kinect (beta), and System Link multiplayer over LAN.
+
+XenNative runs on macOS 15 or later on Apple silicon Macs. It supports 407 retail and 349 Xbox Live Arcade titles, with resolution scaling from 1x to 3x using FSR, CAS and MetalFX. The interface is available in 17 languages. XenNative is free; optional sponsorship unlocks an alternate app icon and supporter recognition, never gameplay features.
+
+## Links
+
+- [Website](https://yanxreal.github.io/XenNative/): Official site with features, compatibility and benchmarks
+- [GitHub repository](https://github.com/YanxReal/XenNative): Source code, issues and releases
+- [Releases](https://github.com/YanxReal/XenNative/releases): Download the latest build
+- [Discord community](https://discord.gg/Mzn8PTGrgx): Support and discussion
+- [Sponsor](https://github.com/sponsors/YanxReal): Support development on GitHub Sponsors
+- [Patreon](https://www.patreon.com/c/YanxReal): Support development on Patreon
+
+## Author
+
+- [Yanx](https://github.com/YanxReal): Independent software developer

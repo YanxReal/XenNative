@@ -63,7 +63,7 @@ Las notas de todas las versiones están recopiladas en [Historial de versiones](
 | **System Link** | Juega partidas multijugador en red local entre Macs por Ethernet o Wi-Fi. Consulta la [lista de compatibilidad de System Link](docs/system_link_compatibility.md). |
 | **Entrada de micrófono** | Usa un micrófono USB o el micrófono del Mac en juegos como *Rock Band*. |
 | **Núcleos de rendimiento** | En Apple silicon, los hilos del juego se mantienen en los núcleos de rendimiento en lugar de quedar aparcados en los de eficiencia. |
-| **Una sola carpeta de datos** | Partidas guardadas, instalaciones, cachés, capturas, ajustes, perfiles y registros viven dentro de la carpeta de datos (`~/XenNative` por defecto). Las partidas, las instalaciones y las cachés están ligadas a esa carpeta y no se pueden redirigir a otro sitio. Cambia la carpeta en **Ajustes → Sistema → Carpeta de datos de XenNative**; XenNative copia todo a la nueva ubicación, la recuerda y después elimina la carpeta antigua. |
+| **Una sola carpeta de datos** | Partidas guardadas, instalaciones, cachés, capturas, ajustes, perfiles, mapeos de mandos y registros viven dentro de la carpeta de datos (`~/XenNative` por defecto). Las partidas, las instalaciones y las cachés están ligadas a esa carpeta y no se pueden redirigir a otro sitio. Cambia la carpeta en **Ajustes → Sistema → Carpeta de datos de XenNative**; XenNative copia todo a la nueva ubicación, la recuerda y después elimina la carpeta antigua. |
 
 ## Capturas
 
@@ -103,6 +103,7 @@ No hace falta configurar nada. XenNative crea una única carpeta y guarda todo a
 ```text
 ~/XenNative/
 ├── XenNative.config.toml    ajustes
+├── gamecontrollerdb.txt     mapeos de botones de mandos
 ├── .data-folder             recuerda la ubicación seleccionada
 ├── saves/                   partidas guardadas por perfil y título
 ├── screenshots/             capturas con F12

@@ -137,6 +137,9 @@ with a screenshot and a list of the switches you tried.
   system** is **Automatic** or **Game controllers (SDL)**.
 - With XenNative running, unplug and replug the controller, or pair it again
   over Bluetooth.
+- If a controller remap made buttons behave unexpectedly, close XenNative and
+  remove `gamecontrollerdb.txt` from the data folder (`~/XenNative` unless you
+  moved it) to restore the built-in mappings.
 
 ## Starting over with default settings
 

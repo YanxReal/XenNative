@@ -541,6 +541,26 @@ void BladesOverlay::PadButton(const char* button, bool down) {
   if (!host->loaded || !visible_) {
     return;
   }
+  // A controller can drive the dashboard while XenNative is not the active
+  // window: the native poll still forwards the button, so DOM focus moves,
+  // but WebKit only matches :focus (and paints the selection ring) once the
+  // window and WKWebView are active. Bring the dashboard forward on the first
+  // button press so controller navigation always shows what is selected.
+  if (down) {
+    NSWindow* window = host->web_view.window;
+    if (window) {
+      NSResponder* responder = window.firstResponder;
+      const bool web_focused =
+          responder == host->web_view ||
+          ([responder isKindOfClass:[NSView class]] &&
+           [(NSView*)responder isDescendantOf:host->web_view]);
+      if (![NSApp isActive] || ![window isKeyWindow] || !web_focused) {
+        [NSApp activateIgnoringOtherApps:YES];
+        [window makeKeyAndOrderFront:nil];
+        [window makeFirstResponder:host->web_view];
+      }
+    }
+  }
   NSString* script = [NSString
       stringWithFormat:@"window.__xeniaPad && window.__xeniaPad('%s', %s);",
                        button, down ? "true" : "false"];

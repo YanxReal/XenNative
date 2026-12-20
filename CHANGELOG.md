@@ -6,6 +6,25 @@ All notable changes to XenNative are recorded here. The format follows
 `xennative-<version>`; the build number is the commit date in UTC
 (`YYYYMMDDHHMM`).
 
+## [1.0.1] - 2026-12-19
+
+Patch release for controller button mappings.
+
+### Fixed
+
+- Controller button mappings are now saved in `gamecontrollerdb.txt` inside the
+  XenNative data folder (`~/XenNative` by default, or the selected custom data
+  folder) instead of inside `XenNative.app`, so they survive app updates,
+  reinstalls, read-only bundles and data-folder moves. A mapping file left by
+  an earlier build next to the executable is migrated automatically on first
+  launch, and **Reset to default** still removes a saved override.
+- Controller navigation now brings the XenNative window and dashboard web view
+  forward on button press. Controller input could previously move the selection
+  while another app was active, leaving the focus ring invisible because WebKit
+  only paints `:focus` once the window is active again.
+
+See [docs/releases/1.0.1.md](docs/releases/1.0.1.md) for the release notes.
+
 ## [1.0.0] - 2026-12-19
 
 First public release of XenNative for Apple silicon Macs.

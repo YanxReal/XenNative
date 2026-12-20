@@ -45,7 +45,8 @@ before settings are loaded. On startup the app:
    valid absolute folder, falling back to `~/XenNative`.
 2. Creates the root and the subfolders it needs (`saves`, `screenshots`,
    `logs`, `content`, `config`, `patches`, caches, `games`, and the rest).
-3. Points save, screenshot, content, cache, patch and log paths at that root.
+3. Points save, screenshot, content, cache, patch, log and controller-mapping
+   paths at that root (`gamecontrollerdb.txt` lives at the root).
 4. Adds `<root>/games` to the game library as the default folder, listed first.
 
 Saves, installed content and the host cache always live under the data root.

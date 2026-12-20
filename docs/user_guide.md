@@ -188,7 +188,17 @@ The **Settings → Controllers & input** area lets you:
   holding Back + Start).
 
 The controller screen adds an orbitable and zoomable 3D Xbox 360 pad,
-device-to-player assignment and the **Advanced** input options.
+device-to-player assignment and the **Advanced** input options. Pressing a
+controller button while the dashboard is open brings the XenNative window
+forward, so the highlighted selection is always visible while navigating.
+
+Button remaps are saved per controller model in `gamecontrollerdb.txt` inside
+the XenNative data folder (`~/XenNative` by default, or your moved data folder),
+so they survive closing the app, disconnecting and reconnecting or re-pairing
+the same controller, updating the app and replacing the bundle. **Reset to
+default** removes the saved override for that controller model. Two identical
+controller models share the same mapping; player-slot assignments are per
+session and are not saved.
 
 ### Kinect (Beta)
 
@@ -291,6 +301,7 @@ Everything XenNative stores lives in a single folder:
 ```
 ~/XenNative
   XenNative.config.toml     settings
+  gamecontrollerdb.txt      controller button mappings
   config/               settings for individual games
   games/                default game library folder
   saves/                your game saves, one folder per profile
@@ -336,6 +347,9 @@ A few file notes:
 - `XenNative.config.toml` holds the main configuration. The dashboard normally
   manages it, so editing by hand is only needed for the occasional option
   without a UI control.
+- `gamecontrollerdb.txt` stores per-model controller button remaps. It is
+  created after your first remap and moves with the data folder; earlier builds
+  kept it next to the executable, from where it is imported on first launch.
 - Per-game settings live in `config/<title ID>.config.toml` and override the
   main file while that title is running. A per-game file can also set the
   console video mode through `[Console]` and `resolution = "1280x720"` (other

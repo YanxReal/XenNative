@@ -5,6 +5,8 @@ switches between English and Spanish in place using `i18n.js`; there is no
 per-language URL to maintain.
 
 - `../index.html` — landing page markup (English fallback text for no-JS)
+- `../llms.txt` — AI context summary served at `/llms.txt`
+- `../robots.txt` — crawler and AI-agent permissions served at `/robots.txt`
 - `i18n.js` — translation strings, one table per locale
 - `site.css`, `site.js`, `fonts/`, icons — shared assets and behaviour
 

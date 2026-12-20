@@ -63,7 +63,7 @@ Release notes for every version are collected in [Release history](docs/release-
 | **System Link** | Play LAN multiplayer matches between Macs over Ethernet or Wi-Fi. See the [System Link compatibility list](docs/system_link_compatibility.md). |
 | **Microphone input** | Use a USB microphone or the Mac's own microphone in games such as *Rock Band*. |
 | **Performance cores** | On Apple silicon, the game's threads stay on the performance cores rather than being parked on the efficiency cores. |
-| **One data folder** | Saves, installs, caches, screenshots, settings, profiles and logs all live inside the data folder (`~/XenNative` by default). Saves, installs and caches are tied to that folder and cannot be redirected elsewhere. Change the folder in **Settings → System → XenNative data folder**; XenNative copies everything to the new location, remembers it, then removes the old folder. |
+| **One data folder** | Saves, installs, caches, screenshots, settings, profiles, controller mappings and logs all live inside the data folder (`~/XenNative` by default). Saves, installs and caches are tied to that folder and cannot be redirected elsewhere. Change the folder in **Settings → System → XenNative data folder**; XenNative copies everything to the new location, remembers it, then removes the old folder. |
 
 ## Screenshots
 
@@ -103,6 +103,7 @@ Nothing needs configuring. XenNative creates a single folder and keeps everythin
 ```text
 ~/XenNative/
 ├── XenNative.config.toml    settings
+├── gamecontrollerdb.txt     controller button mappings
 ├── .data-folder             remembers the selected location
 ├── saves/                   saved games per profile and title
 ├── screenshots/             F12 captures
